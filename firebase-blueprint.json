@@ -1,0 +1,580 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Cafe customer profile storing contact information, financial balance/dues, loyalty rewards, and order history summary.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID matching document ID."
+        },
+        "fullName": {
+          "type": "string",
+          "description": "Customer full name."
+        },
+        "phone": {
+          "type": "string",
+          "description": "Customer mandatory phone number."
+        },
+        "shopName": {
+          "type": "string",
+          "description": "Customer mandatory shop or store name."
+        },
+        "floor": {
+          "type": "string",
+          "description": "Customer mandatory floor number or label."
+        },
+        "email": {
+          "type": "string",
+          "description": "Optional auth email address."
+        },
+        "avatarImageUrl": {
+          "type": "string",
+          "description": "Optional customer avatar image URL or compressed data URI."
+        },
+        "fcmToken": {
+          "type": "string",
+          "description": "Firebase Cloud Messaging device registration token for push alerts."
+        },
+        "balance": {
+          "type": "number",
+          "description": "Customer prepaid or credit balance."
+        },
+        "outstandingDues": {
+          "type": "number",
+          "description": "Unpaid dues owed to the cafe."
+        },
+        "accountStatus": {
+          "type": "string",
+          "enum": ["CLEAR", "HAS_DUES", "SETTLED"],
+          "description": "Account financial settlement state."
+        },
+        "totalOrders": {
+          "type": "integer",
+          "description": "Total number of orders placed by the customer."
+        },
+        "completedOrders": {
+          "type": "integer",
+          "description": "Total number of completed orders."
+        },
+        "recentOrderIds": {
+          "type": "array",
+          "description": "Bounded list of up to 20 recent order document IDs for quick history lookup."
+        },
+        "lastOrderId": {
+          "type": "string",
+          "description": "Most recent order document ID."
+        },
+        "lastOrderStatus": {
+          "type": "string",
+          "enum": ["PENDING", "CONFIRMED", "PREPARING", "READY", "COMPLETED", "CANCELLED"],
+          "description": "Status of the customer's most recent order."
+        },
+        "lastSpinAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last Spin the Wheel turn (FieldValue.serverTimestamp())."
+        },
+        "discountGrantedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the active spin discount was granted; valid for 24 hours."
+        },
+        "activeDiscountPercent": {
+          "type": "integer",
+          "description": "Pending discount percentage reward from Spin the Wheel."
+        },
+        "freeDrinkCredits": {
+          "type": "integer",
+          "description": "Free drink credits won from Spin the Wheel or referrals."
+        },
+        "referralCode": {
+          "type": "string",
+          "description": "Unique shareable referral code owned by this user."
+        },
+        "referredByCode": {
+          "type": "string",
+          "description": "Referral code redeemed by this user, if any."
+        },
+        "referredByUserId": {
+          "type": "string",
+          "description": "UID of the user whose referral code was redeemed."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Account creation timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "fullName",
+        "phone",
+        "balance",
+        "outstandingDues",
+        "accountStatus",
+        "totalOrders",
+        "completedOrders",
+        "recentOrderIds",
+        "activeDiscountPercent",
+        "freeDrinkCredits",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Remote cafe order containing items, customer details, notes, payment/dues status, and live status updates.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Customer Firebase Auth UID."
+        },
+        "customerName": {
+          "type": "string",
+          "description": "Customer full name at order time."
+        },
+        "customerPhone": {
+          "type": "string",
+          "description": "Customer phone number at order time."
+        },
+        "shopName": {
+          "type": "string",
+          "description": "Customer shop or store name at order time."
+        },
+        "floor": {
+          "type": "string",
+          "description": "Customer building floor at order time."
+        },
+        "items": {
+          "type": "array",
+          "description": "Bounded list of ordered line items (menuItemId, name, unitPrice, quantity)."
+        },
+        "itemsSummary": {
+          "type": "string",
+          "description": "Human-readable summary of ordered items."
+        },
+        "subtotal": {
+          "type": "number",
+          "description": "Order subtotal before discounts."
+        },
+        "discountAmount": {
+          "type": "number",
+          "description": "Discount or free drink value subtracted."
+        },
+        "totalAmount": {
+          "type": "number",
+          "description": "Final order amount due."
+        },
+        "note": {
+          "type": "string",
+          "description": "Customer special instructions or preparation note."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "CONFIRMED", "PREPARING", "READY", "COMPLETED", "CANCELLED"],
+          "description": "Live order fulfillment status."
+        },
+        "paymentStatus": {
+          "type": "string",
+          "enum": ["UNPAID", "ON_TAB", "PAID"],
+          "description": "Whether the order is unpaid, added to customer dues tab, or paid."
+        },
+        "usedFreeDrink": {
+          "type": "boolean",
+          "description": "Whether a loyalty or wheel free drink reward was applied."
+        },
+        "statusNote": {
+          "type": "string",
+          "description": "Optional status note from the cafe admin."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Order creation server timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last status update server timestamp."
+        }
+      },
+      "required": [
+        "userId",
+        "customerName",
+        "customerPhone",
+        "items",
+        "itemsSummary",
+        "subtotal",
+        "discountAmount",
+        "totalAmount",
+        "note",
+        "status",
+        "paymentStatus",
+        "usedFreeDrink",
+        "statusNote",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MenuItem": {
+      "title": "MenuItem",
+      "description": "Cafe drink or pastry item configurable from the Admin Dashboard.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Menu item display name."
+        },
+        "description": {
+          "type": "string",
+          "description": "Short item description and tasting notes."
+        },
+        "category": {
+          "type": "string",
+          "description": "Menu category such as Espresso, Cold Brew, Tea, or Pastries."
+        },
+        "price": {
+          "type": "number",
+          "description": "Item unit price."
+        },
+        "imageUrl": {
+          "type": "string",
+          "description": "Remote image URL or preset drawable key."
+        },
+        "available": {
+          "type": "boolean",
+          "description": "Whether the item is currently in stock."
+        },
+        "featured": {
+          "type": "boolean",
+          "description": "Whether the item is highlighted as a cafe signature."
+        },
+        "sortOrder": {
+          "type": "integer",
+          "description": "Display ordering index."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation server timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update server timestamp."
+        }
+      },
+      "required": [
+        "name",
+        "description",
+        "category",
+        "price",
+        "imageUrl",
+        "available",
+        "featured",
+        "sortOrder",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LoyaltyCoupon": {
+      "title": "LoyaltyCoupon",
+      "description": "Customer 10-order stamp card coupon for earning a free drink, toggleable by admin.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Customer Firebase Auth UID matching document ID."
+        },
+        "stampsCount": {
+          "type": "integer",
+          "description": "Current number of filled stamps toward the next free drink (0 to 10)."
+        },
+        "targetStamps": {
+          "type": "integer",
+          "description": "Number of orders required for a free drink (default 10)."
+        },
+        "freeDrinksAvailable": {
+          "type": "integer",
+          "description": "Earned free drink coupons ready to redeem."
+        },
+        "totalRedeemed": {
+          "type": "integer",
+          "description": "Total free drinks redeemed historically."
+        },
+        "couponVisible": {
+          "type": "boolean",
+          "description": "Whether the coupon card is shown to this customer."
+        },
+        "lastStampedOrderId": {
+          "type": "string",
+          "description": "ID of the last order that added a stamp."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation server timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update server timestamp."
+        }
+      },
+      "required": [
+        "userId",
+        "stampsCount",
+        "targetStamps",
+        "freeDrinksAvailable",
+        "totalRedeemed",
+        "couponVisible",
+        "lastStampedOrderId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CafeConfig": {
+      "title": "CafeConfig",
+      "description": "Live cafe settings controlling open/closed state, theme colors, fonts, banner, promo ads, referral rewards, loyalty toggle, and spin wheel prizes.",
+      "type": "object",
+      "properties": {
+        "cafeName": {
+          "type": "string",
+          "description": "Display name of the cafe."
+        },
+        "open": {
+          "type": "boolean",
+          "description": "Whether the cafe is currently open for remote orders."
+        },
+        "couponFeatureEnabled": {
+          "type": "boolean",
+          "description": "Global admin toggle to show or hide the 10-order loyalty coupon."
+        },
+        "wheelFeatureEnabled": {
+          "type": "boolean",
+          "description": "Global admin toggle for the Spin the Wheel feature."
+        },
+        "referralEnabled": {
+          "type": "boolean",
+          "description": "Whether referral code redemption rewards are enabled."
+        },
+        "referralRewardType": {
+          "type": "string",
+          "enum": ["DISCOUNT", "FREE_DRINK"],
+          "description": "Reward granted to the referrer when a friend redeems their code."
+        },
+        "referralDiscountPercent": {
+          "type": "integer",
+          "description": "Discount percentage granted to referrer when referralRewardType is DISCOUNT."
+        },
+        "primaryColorHex": {
+          "type": "string",
+          "description": "Primary hex color (#RRGGBB) customizable by admin."
+        },
+        "accentColorHex": {
+          "type": "string",
+          "description": "Accent hex color (#RRGGBB) customizable by admin."
+        },
+        "backgroundColorHex": {
+          "type": "string",
+          "description": "Background hex color (#RRGGBB) customizable by admin."
+        },
+        "fontStyle": {
+          "type": "string",
+          "enum": ["CLASSIC", "MODERN", "EDITORIAL"],
+          "description": "Selected typography pairing."
+        },
+        "bannerImageKey": {
+          "type": "string",
+          "description": "Hero banner image URL or preset drawable key."
+        },
+        "promoAds": {
+          "type": "array",
+          "description": "Customizable wide rectangular promotional product banners with optional linkType/linkTarget."
+        },
+        "menuCategories": {
+          "type": "array",
+          "description": "Admin-customizable ordered list of menu categories with active visibility and customization mode."
+        },
+        "currencyLabel": {
+          "type": "string",
+          "description": "Currency symbol or code shown beside prices."
+        },
+        "wheelPrizes": {
+          "type": "array",
+          "description": "Customizable Spin the Wheel segments."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last configuration update timestamp."
+        }
+      },
+      "required": [
+        "cafeName",
+        "open",
+        "couponFeatureEnabled",
+        "wheelFeatureEnabled",
+        "primaryColorHex",
+        "accentColorHex",
+        "fontStyle",
+        "bannerImageKey",
+        "currencyLabel",
+        "wheelPrizes",
+        "updatedAt"
+      ]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "Smart notification messages for admin new-order alerts, customer order updates, balance settlements, and custom broadcasts.",
+      "type": "object",
+      "properties": {
+        "recipientId": {
+          "type": "string",
+          "description": "Customer UID, ADMIN for cafe owner alerts, or ALL for global broadcasts."
+        },
+        "title": {
+          "type": "string",
+          "description": "Notification headline."
+        },
+        "body": {
+          "type": "string",
+          "description": "Notification message body."
+        },
+        "type": {
+          "type": "string",
+          "enum": ["NEW_ORDER", "ORDER_STATUS", "BALANCE_SETTLED", "ADMIN_BROADCAST", "LOYALTY_REWARD", "CUSTOMER_MESSAGE", "SPIN_READY"],
+          "description": "Smart notification category."
+        },
+        "orderId": {
+          "type": "string",
+          "description": "Related order document ID if applicable."
+        },
+        "read": {
+          "type": "boolean",
+          "description": "Whether the recipient has read the notification."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation server timestamp."
+        }
+      },
+      "required": [
+        "recipientId",
+        "title",
+        "body",
+        "type",
+        "orderId",
+        "read",
+        "createdAt"
+      ]
+    },
+    "CustomerMessage": {
+      "title": "CustomerMessage",
+      "description": "Direct customer message to cafe admin with reply and per-side read status.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "customerPhone": { "type": "string" },
+        "shopName": { "type": "string" },
+        "floor": { "type": "string" },
+        "text": { "type": "string" },
+        "adminReply": { "type": "string" },
+        "readByAdmin": { "type": "boolean" },
+        "readByCustomer": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "repliedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "customerName", "text", "adminReply", "readByAdmin", "createdAt"]
+    },
+    "AdminEmail": {
+      "title": "AdminEmail",
+      "description": "Authorized admin email document granting full dashboard permissions.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string" },
+        "addedByUid": { "type": "string" },
+        "addedByEmail": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "addedByUid", "addedByEmail", "createdAt"]
+    },
+    "ReferralCode": {
+      "title": "ReferralCode",
+      "description": "Unique referral code index mapping a code to its owner UID.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string" },
+        "ownerUserId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "ownerUserId", "createdAt"]
+    },
+    "ReferralClaim": {
+      "title": "ReferralClaim",
+      "description": "Single-use referral redemption record keyed by claimer UID.",
+      "type": "object",
+      "properties": {
+        "claimerUserId": { "type": "string" },
+        "referrerUserId": { "type": "string" },
+        "code": { "type": "string" },
+        "rewardType": { "type": "string", "enum": ["DISCOUNT", "FREE_DRINK"] },
+        "discountPercent": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["claimerUserId", "referrerUserId", "code", "rewardType", "discountPercent", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/Users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Customer profile, balance/dues tracking, referral info, and order history summary."
+    },
+    "/Orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Remote cafe orders with live status updates and customer notes."
+    },
+    "/MenuItems/{menuItemId}": {
+      "schema": { "$ref": "#/entities/MenuItem" },
+      "description": "Cafe menu catalog items managed by the admin."
+    },
+    "/LoyaltyCoupons/{userId}": {
+      "schema": { "$ref": "#/entities/LoyaltyCoupon" },
+      "description": "10-order loyalty stamp card per customer."
+    },
+    "/CafeConfig/{configId}": {
+      "schema": { "$ref": "#/entities/CafeConfig" },
+      "description": "Dynamic cafe configuration (open/closed, theme colors, fonts, wheel prizes, referral rewards)."
+    },
+    "/Notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Real-time notifications for admin and customers."
+    },
+    "/CustomerMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/CustomerMessage" },
+      "description": "Direct customer-to-admin messages and replies."
+    },
+    "/AdminEmails/{emailId}": {
+      "schema": { "$ref": "#/entities/AdminEmail" },
+      "description": "Additional admin emails with full dashboard permissions."
+    },
+    "/ReferralCodes/{code}": {
+      "schema": { "$ref": "#/entities/ReferralCode" },
+      "description": "Unique referral code index."
+    },
+    "/ReferralClaims/{claimerUid}": {
+      "schema": { "$ref": "#/entities/ReferralClaim" },
+      "description": "Atomic single-use referral claim records."
+    }
+  }
+}

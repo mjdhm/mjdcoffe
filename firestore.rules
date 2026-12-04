@@ -1,0 +1,677 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: default deny all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL PRIMITIVES ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isValidEmailId(emailId) {
+      return emailId is string &&
+             emailId.size() >= 5 &&
+             emailId.size() <= 120 &&
+             emailId.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
+    }
+
+    function isValidReferralCodeId(code) {
+      return code is string &&
+             code.size() >= 4 &&
+             code.size() <= 16 &&
+             code.matches('^[A-Z0-9\\-]+$');
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/Admins/$(request.auth.uid)) ||
+        ('email_verified' in request.auth.token &&
+         request.auth.token.email_verified == true &&
+         'email' in request.auth.token && (
+           request.auth.token.email.lower() == 'mjd.alhamwi1994@gmail.com' ||
+           exists(/databases/$(database)/documents/AdminEmails/$(request.auth.token.email.lower()))
+         ))
+      );
+    }
+
+    function isValidOrderStatus(s) {
+      return s in ['PENDING', 'CONFIRMED', 'PREPARING', 'READY', 'COMPLETED', 'CANCELLED'];
+    }
+
+    function isValidAccountStatus(s) {
+      return s in ['CLEAR', 'HAS_DUES', 'SETTLED'];
+    }
+
+    function isValidPaymentStatus(s) {
+      return s in ['UNPAID', 'ON_TAB', 'PAID'];
+    }
+
+    // --- ENTITY VALIDATION HELPERS ---
+    function isValidUser(data) {
+      return data.userId is string && isValidId(data.userId) &&
+             data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 80 &&
+             data.phone is string && data.phone.size() <= 24 &&
+             (!('shopName' in data) || (data.shopName is string && data.shopName.size() <= 80)) &&
+             (!('floor' in data) || (data.floor is string && data.floor.size() <= 40)) &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
+             (!('avatarImageUrl' in data) || (data.avatarImageUrl is string && data.avatarImageUrl.size() <= 350000)) &&
+             (!('fcmToken' in data) || (data.fcmToken is string && data.fcmToken.size() <= 512)) &&
+             data.balance is number && data.balance >= -1000000 && data.balance <= 1000000 &&
+             data.outstandingDues is number && data.outstandingDues >= 0 && data.outstandingDues <= 1000000 &&
+             data.accountStatus is string && isValidAccountStatus(data.accountStatus) &&
+             data.totalOrders is int && data.totalOrders >= 0 && data.totalOrders <= 1000000 &&
+             data.completedOrders is int && data.completedOrders >= 0 && data.completedOrders <= 1000000 &&
+             data.recentOrderIds is list && data.recentOrderIds.size() <= 20 &&
+             (data.recentOrderIds.size() == 0 || data.recentOrderIds[0] is string) &&
+             (!('lastOrderId' in data) || (data.lastOrderId is string && data.lastOrderId.size() <= 128)) &&
+             (!('lastOrderStatus' in data) || (data.lastOrderStatus is string && isValidOrderStatus(data.lastOrderStatus))) &&
+             (!('lastSpinAt' in data) || (data.lastSpinAt is timestamp && data.lastSpinAt <= request.time)) &&
+             (!('spinCount' in data) || (data.spinCount is int && data.spinCount >= 0 && data.spinCount <= 1000000)) &&
+             (!('lastFreeDrinkSpinCount' in data) || (data.lastFreeDrinkSpinCount is int && data.lastFreeDrinkSpinCount >= 0 && data.lastFreeDrinkSpinCount <= 1000000)) &&
+             (!('discountGrantedAt' in data) || (data.discountGrantedAt is timestamp && data.discountGrantedAt <= request.time)) &&
+             data.activeDiscountPercent is int && data.activeDiscountPercent >= 0 && data.activeDiscountPercent <= 100 &&
+             data.freeDrinkCredits is int && data.freeDrinkCredits >= 0 && data.freeDrinkCredits <= 100 &&
+             (!('referralCode' in data) || (data.referralCode is string && (data.referralCode == '' || isValidReferralCodeId(data.referralCode)))) &&
+             (!('referredByCode' in data) || (data.referredByCode is string && data.referredByCode.size() <= 16)) &&
+             (!('referredByUserId' in data) || (data.referredByUserId is string && data.referredByUserId.size() <= 128)) &&
+             (!('customFieldValues' in data) || (data.customFieldValues is map && data.customFieldValues.size() <= 20)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidOrder(data) {
+      return data.userId is string && isValidId(data.userId) &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 80 &&
+             data.customerPhone is string && data.customerPhone.size() <= 24 &&
+             (!('shopName' in data) || (data.shopName is string && data.shopName.size() <= 80)) &&
+             (!('floor' in data) || (data.floor is string && data.floor.size() <= 40)) &&
+             data.items is list && data.items.size() >= 1 && data.items.size() <= 30 && data.items[0] is map &&
+             data.itemsSummary is string && data.itemsSummary.size() >= 1 && data.itemsSummary.size() <= 300 &&
+             data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 1000000 &&
+             data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= 1000000 &&
+             data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 1000000 &&
+             data.note is string && data.note.size() <= 300 &&
+             data.status is string && isValidOrderStatus(data.status) &&
+             data.paymentStatus is string && isValidPaymentStatus(data.paymentStatus) &&
+             data.usedFreeDrink is bool &&
+             data.statusNote is string && data.statusNote.size() <= 200 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidMenuItem(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.description is string && data.description.size() <= 300 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
+             data.price is number && data.price >= 0 && data.price <= 1000000 &&
+             data.imageUrl is string && data.imageUrl.size() <= 350000 &&
+             data.available is bool &&
+             data.featured is bool &&
+             data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 10000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidLoyaltyCoupon(data) {
+      return data.userId is string && isValidId(data.userId) &&
+             data.stampsCount is int && data.stampsCount >= 0 && data.stampsCount <= 20 &&
+             data.targetStamps is int && data.targetStamps >= 1 && data.targetStamps <= 20 &&
+             data.freeDrinksAvailable is int && data.freeDrinksAvailable >= 0 && data.freeDrinksAvailable <= 100 &&
+             data.totalRedeemed is int && data.totalRedeemed >= 0 && data.totalRedeemed <= 10000 &&
+             data.couponVisible is bool &&
+             data.lastStampedOrderId is string && data.lastStampedOrderId.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCafeConfig(data) {
+      return data.cafeName is string && data.cafeName.size() >= 1 && data.cafeName.size() <= 60 &&
+             data.open is bool &&
+             data.couponFeatureEnabled is bool &&
+             data.wheelFeatureEnabled is bool &&
+             data.primaryColorHex is string && data.primaryColorHex.matches('^#[0-9A-Fa-f]{6}$') &&
+             data.accentColorHex is string && data.accentColorHex.matches('^#[0-9A-Fa-f]{6}$') &&
+             (!('backgroundColorHex' in data) || (data.backgroundColorHex is string && data.backgroundColorHex.matches('^#[0-9A-Fa-f]{6}$'))) &&
+             data.fontStyle is string && data.fontStyle in ['CLASSIC', 'MODERN', 'EDITORIAL'] &&
+             data.bannerImageKey is string && data.bannerImageKey.size() <= 350000 &&
+             (!('startHeroImageKey' in data) || (data.startHeroImageKey is string && data.startHeroImageKey.size() <= 350000)) &&
+             (!('signatureImageKey' in data) || (data.signatureImageKey is string && data.signatureImageKey.size() <= 350000)) &&
+             (!('promoAds' in data) || (data.promoAds is list && data.promoAds.size() <= 10)) &&
+             (!('menuCategories' in data) || (data.menuCategories is list && data.menuCategories.size() <= 25)) &&
+             (!('startBadgeText' in data) || (data.startBadgeText is string && data.startBadgeText.size() <= 80)) &&
+             (!('startTitle' in data) || (data.startTitle is string && data.startTitle.size() <= 80)) &&
+             (!('startSubtitle' in data) || (data.startSubtitle is string && data.startSubtitle.size() <= 300)) &&
+             (!('startCardTitle' in data) || (data.startCardTitle is string && data.startCardTitle.size() <= 100)) &&
+             (!('startCardSubtitle' in data) || (data.startCardSubtitle is string && data.startCardSubtitle.size() <= 300)) &&
+             (!('startHighlights' in data) || (data.startHighlights is list && data.startHighlights.size() <= 10)) &&
+             (!('startCustomFields' in data) || (data.startCustomFields is list && data.startCustomFields.size() <= 12)) &&
+             (!('aboutTitle' in data) || (data.aboutTitle is string && data.aboutTitle.size() <= 100)) &&
+             (!('aboutBody' in data) || (data.aboutBody is string && data.aboutBody.size() <= 1500)) &&
+             (!('copyrightText' in data) || (data.copyrightText is string && data.copyrightText.size() <= 200)) &&
+             (!('referralEnabled' in data) || data.referralEnabled is bool) &&
+             (!('referralRewardType' in data) || (data.referralRewardType is string && data.referralRewardType in ['DISCOUNT', 'FREE_DRINK'])) &&
+             (!('referralDiscountPercent' in data) || (data.referralDiscountPercent is int && data.referralDiscountPercent >= 1 && data.referralDiscountPercent <= 50)) &&
+             data.currencyLabel is string && data.currencyLabel.size() >= 1 && data.currencyLabel.size() <= 12 &&
+             data.wheelPrizes is list && data.wheelPrizes.size() >= 1 && data.wheelPrizes.size() <= 12 && data.wheelPrizes[0] is map &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidNotification(data) {
+      return data.recipientId is string && data.recipientId.size() >= 1 && data.recipientId.size() <= 128 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+             data.body is string && data.body.size() >= 1 && data.body.size() <= 400 &&
+             data.type is string && data.type in ['NEW_ORDER', 'ORDER_STATUS', 'BALANCE_SETTLED', 'ADMIN_BROADCAST', 'LOYALTY_REWARD', 'CUSTOMER_MESSAGE', 'SPIN_READY'] &&
+             data.orderId is string && data.orderId.size() <= 128 &&
+             data.read is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidCustomerMessage(data) {
+      return data.userId is string && isValidId(data.userId) &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 80 &&
+             (!('customerPhone' in data) || (data.customerPhone is string && data.customerPhone.size() <= 24)) &&
+             (!('shopName' in data) || (data.shopName is string && data.shopName.size() <= 80)) &&
+             (!('floor' in data) || (data.floor is string && data.floor.size() <= 40)) &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 600 &&
+             data.adminReply is string && data.adminReply.size() <= 600 &&
+             data.readByAdmin is bool &&
+             (!('readByCustomer' in data) || data.readByCustomer is bool) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             (!('repliedAt' in data) || (data.repliedAt is timestamp && data.repliedAt <= request.time));
+    }
+
+    // --- COLLECTIONS ---
+
+    // 1. Admins (read-only lookup for role verification)
+    match /Admins/{adminId} {
+      allow get: if isValidId(adminId) && (isOwner(adminId) || isAdmin());
+      allow list, create, update, delete: if false;
+    }
+
+    // 1b. AdminEmails (dynamic additional admins managed by existing admins)
+    match /AdminEmails/{emailId} {
+      allow get: if isValidEmailId(emailId) && isSignedIn() && (
+        isAdmin() ||
+        ('email_verified' in request.auth.token &&
+         request.auth.token.email_verified == true &&
+         'email' in request.auth.token &&
+         request.auth.token.email.lower() == emailId)
+      );
+      allow list: if isAdmin();
+      allow create, update: if isValidEmailId(emailId) &&
+                               isAdmin() &&
+                               incoming().keys().hasAll(['email', 'addedByUid', 'addedByEmail', 'createdAt']) &&
+                               incoming().keys().hasOnly(['email', 'addedByUid', 'addedByEmail', 'createdAt']) &&
+                               incoming().email == emailId &&
+                               incoming().addedByUid is string && isValidId(incoming().addedByUid) &&
+                               incoming().addedByEmail is string && incoming().addedByEmail.size() <= 120 &&
+                               incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+      allow delete: if isValidEmailId(emailId) &&
+                       isAdmin() &&
+                       emailId != 'mjd.alhamwi1994@gmail.com';
+    }
+
+    // 2. Users (PII isolated to owner or admin)
+    match /Users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(userId) &&
+                       incoming().userId == userId &&
+                       incoming().keys().hasAll([
+                         'userId', 'fullName', 'phone', 'balance', 'outstandingDues',
+                         'accountStatus', 'totalOrders', 'completedOrders', 'recentOrderIds',
+                         'activeDiscountPercent', 'freeDrinkCredits', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'fullName', 'phone', 'shopName', 'floor', 'email', 'avatarImageUrl', 'fcmToken',
+                         'balance', 'outstandingDues', 'accountStatus', 'totalOrders', 'completedOrders',
+                         'recentOrderIds', 'lastOrderId', 'lastOrderStatus', 'lastSpinAt', 'spinCount',
+                         'lastFreeDrinkSpinCount', 'discountGrantedAt', 'activeDiscountPercent', 'freeDrinkCredits',
+                         'referralCode', 'referredByCode', 'referredByUserId', 'customFieldValues', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidUser(incoming()) && (
+                         isAdmin() ||
+                         (
+                           isOwner(userId) &&
+                           incoming().userId == request.auth.uid &&
+                           incoming().balance == 0 &&
+                           incoming().outstandingDues == 0 &&
+                           incoming().accountStatus == 'CLEAR' &&
+                           incoming().totalOrders == 0 &&
+                           incoming().completedOrders == 0 &&
+                           incoming().recentOrderIds.size() == 0 &&
+                           incoming().activeDiscountPercent == 0 &&
+                           incoming().freeDrinkCredits == 0 &&
+                           (!('spinCount' in incoming()) || incoming().spinCount == 0) &&
+                           (!('lastFreeDrinkSpinCount' in incoming()) || incoming().lastFreeDrinkSpinCount == 0) &&
+                           (!('referredByCode' in incoming()) || incoming().referredByCode == '') &&
+                           (!('referredByUserId' in incoming()) || incoming().referredByUserId == '')
+                         )
+                       );
+
+      allow update: if isValidId(userId) &&
+                       isSignedIn() &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidUser(incoming()) &&
+                       canUpdateUserWithDiff(userId, incoming().diff(existing()).affectedKeys());
+
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    function canUpdateUserWithDiff(userId, affected) {
+      return (isAdmin() && affected.hasOnly([
+        'fullName', 'phone', 'shopName', 'floor', 'email', 'avatarImageUrl', 'fcmToken',
+        'balance', 'outstandingDues', 'accountStatus', 'totalOrders', 'completedOrders',
+        'recentOrderIds', 'lastOrderId', 'lastOrderStatus', 'lastSpinAt', 'spinCount',
+        'lastFreeDrinkSpinCount', 'discountGrantedAt', 'activeDiscountPercent', 'freeDrinkCredits',
+        'referralCode', 'referredByCode', 'referredByUserId', 'customFieldValues', 'updatedAt'
+      ])) ||
+      (isOwner(userId) && (
+        (
+          affected.hasOnly([
+            'fullName', 'phone', 'shopName', 'floor', 'email', 'avatarImageUrl', 'fcmToken',
+            'customFieldValues', 'referralCode', 'updatedAt'
+          ]) &&
+          (!('referralCode' in incoming()) || !('referralCode' in existing()) || existing().referralCode == '' || incoming().referralCode == existing().referralCode)
+        ) ||
+        (
+          affected.hasOnly(['referredByCode', 'referredByUserId', 'updatedAt']) &&
+          (!('referredByUserId' in existing()) || existing().referredByUserId == '') &&
+          incoming().referredByUserId is string &&
+          incoming().referredByUserId.size() >= 1 &&
+          incoming().referredByUserId != userId &&
+          (
+            (
+              existsAfter(/databases/$(database)/documents/ReferralClaims/$(userId)) &&
+              getAfter(/databases/$(database)/documents/ReferralClaims/$(userId)).data.referrerUserId == incoming().referredByUserId
+            ) ||
+            (
+              exists(/databases/$(database)/documents/ReferralCodes/$(incoming().referredByCode)) &&
+              get(/databases/$(database)/documents/ReferralCodes/$(incoming().referredByCode)).data.ownerUserId == incoming().referredByUserId
+            )
+          )
+        ) ||
+        (
+          affected.hasOnly([
+            'recentOrderIds', 'lastOrderId', 'lastOrderStatus',
+            'activeDiscountPercent', 'freeDrinkCredits', 'updatedAt'
+          ]) &&
+          incoming().freeDrinkCredits <= existing().freeDrinkCredits
+        ) ||
+        (
+          affected.hasOnly([
+            'lastSpinAt', 'spinCount', 'lastFreeDrinkSpinCount',
+            'discountGrantedAt', 'activeDiscountPercent', 'freeDrinkCredits', 'updatedAt'
+          ]) &&
+          (!('lastSpinAt' in existing()) || request.time >= existing().lastSpinAt + duration.value(24, 'h')) &&
+          incoming().activeDiscountPercent <= 50 &&
+          (
+            !('spinCount' in incoming()) ||
+            (!('spinCount' in existing()) && incoming().spinCount == 1) ||
+            ('spinCount' in existing() && incoming().spinCount == existing().spinCount + 1)
+          ) &&
+          (
+            incoming().freeDrinkCredits <= existing().freeDrinkCredits ||
+            (
+              incoming().freeDrinkCredits == existing().freeDrinkCredits + 1 &&
+              'spinCount' in incoming() &&
+              'lastFreeDrinkSpinCount' in incoming() &&
+              incoming().lastFreeDrinkSpinCount == incoming().spinCount &&
+              (
+                (!('lastFreeDrinkSpinCount' in existing()) && incoming().spinCount >= 10) ||
+                ('lastFreeDrinkSpinCount' in existing() && (incoming().spinCount - existing().lastFreeDrinkSpinCount) >= 10)
+              )
+            )
+          )
+        )
+      )) ||
+      (
+        request.auth.uid != userId &&
+        !exists(/databases/$(database)/documents/ReferralClaims/$(request.auth.uid)) &&
+        existsAfter(/databases/$(database)/documents/ReferralClaims/$(request.auth.uid)) &&
+        getAfter(/databases/$(database)/documents/ReferralClaims/$(request.auth.uid)).data.referrerUserId == userId &&
+        (
+          (
+            affected.hasOnly(['freeDrinkCredits', 'updatedAt']) &&
+            getAfter(/databases/$(database)/documents/ReferralClaims/$(request.auth.uid)).data.rewardType == 'FREE_DRINK' &&
+            incoming().freeDrinkCredits == existing().freeDrinkCredits + 1
+          ) ||
+          (
+            affected.hasOnly(['activeDiscountPercent', 'discountGrantedAt', 'updatedAt']) &&
+            getAfter(/databases/$(database)/documents/ReferralClaims/$(request.auth.uid)).data.rewardType == 'DISCOUNT' &&
+            incoming().activeDiscountPercent >= 1 &&
+            incoming().activeDiscountPercent <= 50 &&
+            incoming().discountGrantedAt is timestamp &&
+            incoming().discountGrantedAt <= request.time
+          )
+        )
+      );
+    }
+
+    // 3. Orders
+    match /Orders/{orderId} {
+      allow get: if isValidId(orderId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(orderId) &&
+                       isSignedIn() &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().status == 'PENDING' &&
+                       incoming().paymentStatus in ['UNPAID', 'ON_TAB'] &&
+                       incoming().keys().hasAll([
+                         'userId', 'customerName', 'customerPhone', 'items', 'itemsSummary',
+                         'subtotal', 'discountAmount', 'totalAmount', 'note', 'status',
+                         'paymentStatus', 'usedFreeDrink', 'statusNote', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'customerName', 'customerPhone', 'shopName', 'floor',
+                         'items', 'itemsSummary', 'subtotal', 'discountAmount', 'totalAmount',
+                         'note', 'status', 'paymentStatus', 'usedFreeDrink', 'statusNote',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidOrder(incoming()) &&
+                       exists(/databases/$(database)/documents/Users/$(request.auth.uid));
+
+      allow update: if isValidId(orderId) &&
+                       isSignedIn() &&
+                       isValidOrder(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt && (
+                         (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+                           'status', 'paymentStatus', 'statusNote', 'updatedAt'
+                         ])) ||
+                         (
+                           existing().userId == request.auth.uid &&
+                           existing().status == 'PENDING' &&
+                           incoming().status == 'CANCELLED' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+                         )
+                       );
+
+      allow delete: if isValidId(orderId) && isAdmin();
+    }
+
+    // 4. MenuItems (signed-in catalog read, admin-only write)
+    match /MenuItems/{menuItemId} {
+      allow get: if isValidId(menuItemId) && isSignedIn();
+      allow list: if isSignedIn();
+
+      allow create: if isValidId(menuItemId) &&
+                       isAdmin() &&
+                       incoming().keys().hasAll([
+                         'name', 'description', 'category', 'price', 'imageUrl',
+                         'available', 'featured', 'sortOrder', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'name', 'description', 'category', 'price', 'imageUrl',
+                         'available', 'featured', 'sortOrder', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidMenuItem(incoming());
+
+      allow update: if isValidId(menuItemId) &&
+                       isAdmin() &&
+                       isValidMenuItem(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'name', 'description', 'category', 'price', 'imageUrl',
+                         'available', 'featured', 'sortOrder', 'updatedAt'
+                       ]);
+
+      allow delete: if isValidId(menuItemId) && isAdmin();
+    }
+
+    // 5. LoyaltyCoupons (10-order stamp card per customer)
+    match /LoyaltyCoupons/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(userId) &&
+                       (isOwner(userId) || isAdmin()) &&
+                       incoming().userId == userId &&
+                       incoming().keys().hasAll([
+                         'userId', 'stampsCount', 'targetStamps', 'freeDrinksAvailable',
+                         'totalRedeemed', 'couponVisible', 'lastStampedOrderId', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'stampsCount', 'targetStamps', 'freeDrinksAvailable',
+                         'totalRedeemed', 'couponVisible', 'lastStampedOrderId', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidLoyaltyCoupon(incoming()) && (
+                         isAdmin() || (
+                           incoming().stampsCount == 0 &&
+                           incoming().targetStamps == 10 &&
+                           incoming().freeDrinksAvailable == 0 &&
+                           incoming().totalRedeemed == 0 &&
+                           incoming().couponVisible == true &&
+                           incoming().lastStampedOrderId == ''
+                         )
+                       );
+
+      allow update: if isValidId(userId) &&
+                       isSignedIn() &&
+                       isValidLoyaltyCoupon(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt && (
+                         (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+                           'stampsCount', 'targetStamps', 'freeDrinksAvailable',
+                           'totalRedeemed', 'couponVisible', 'lastStampedOrderId', 'updatedAt'
+                         ])) ||
+                         (
+                           isOwner(userId) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'freeDrinksAvailable', 'totalRedeemed', 'updatedAt'
+                           ]) &&
+                           existing().freeDrinksAvailable >= 1 &&
+                           incoming().freeDrinksAvailable == existing().freeDrinksAvailable - 1 &&
+                           incoming().totalRedeemed == existing().totalRedeemed + 1
+                         )
+                       );
+
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // 6. CafeConfig (global live customization, start screen branding, about text & open/closed toggle)
+    match /CafeConfig/{configId} {
+      allow get: if isValidId(configId);
+      allow list: if false;
+
+      allow create: if isValidId(configId) &&
+                       isAdmin() &&
+                       incoming().keys().hasAll([
+                         'cafeName', 'open', 'couponFeatureEnabled', 'wheelFeatureEnabled',
+                         'primaryColorHex', 'accentColorHex', 'fontStyle', 'bannerImageKey',
+                         'currencyLabel', 'wheelPrizes', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'cafeName', 'open', 'couponFeatureEnabled', 'wheelFeatureEnabled',
+                         'primaryColorHex', 'accentColorHex', 'backgroundColorHex', 'fontStyle', 'bannerImageKey',
+                         'startHeroImageKey', 'signatureImageKey', 'promoAds', 'menuCategories', 'startBadgeText', 'startTitle',
+                         'startSubtitle', 'startCardTitle', 'startCardSubtitle', 'startHighlights',
+                         'startCustomFields', 'aboutTitle', 'aboutBody', 'copyrightText',
+                         'referralEnabled', 'referralRewardType', 'referralDiscountPercent',
+                         'currencyLabel', 'wheelPrizes', 'updatedAt'
+                       ]) &&
+                       isValidCafeConfig(incoming());
+
+      allow update: if isValidId(configId) &&
+                       isAdmin() &&
+                       isValidCafeConfig(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'cafeName', 'open', 'couponFeatureEnabled', 'wheelFeatureEnabled',
+                         'primaryColorHex', 'accentColorHex', 'backgroundColorHex', 'fontStyle', 'bannerImageKey',
+                         'startHeroImageKey', 'signatureImageKey', 'promoAds', 'menuCategories', 'startBadgeText', 'startTitle',
+                         'startSubtitle', 'startCardTitle', 'startCardSubtitle', 'startHighlights',
+                         'startCustomFields', 'aboutTitle', 'aboutBody', 'copyrightText',
+                         'referralEnabled', 'referralRewardType', 'referralDiscountPercent',
+                         'currencyLabel', 'wheelPrizes', 'updatedAt'
+                       ]);
+
+      allow delete: if isValidId(configId) && isAdmin();
+    }
+
+    // 7. Notifications
+    match /Notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && isSignedIn() && (
+        existing().recipientId == request.auth.uid ||
+        existing().recipientId == 'ALL' ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        existing().recipientId == request.auth.uid ||
+        existing().recipientId == 'ALL' ||
+        isAdmin()
+      );
+
+      allow create: if isValidId(notificationId) &&
+                       isSignedIn() &&
+                       incoming().keys().hasAll([
+                         'recipientId', 'title', 'body', 'type', 'orderId', 'read', 'createdAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'recipientId', 'title', 'body', 'type', 'orderId', 'read', 'createdAt'
+                       ]) &&
+                       isValidNotification(incoming()) && (
+                         isAdmin() ||
+                         (incoming().recipientId == 'ADMIN' && incoming().read == false && (
+                           incoming().type in ['NEW_ORDER', 'CUSTOMER_MESSAGE'] ||
+                           (incoming().type == 'ORDER_STATUS' && incoming().orderId.size() >= 1)
+                         )) ||
+                         (isOwner(incoming().recipientId) && incoming().type == 'SPIN_READY' && incoming().read == false) ||
+                         (
+                           incoming().type == 'LOYALTY_REWARD' &&
+                           incoming().read == false &&
+                           !exists(/databases/$(database)/documents/ReferralClaims/$(request.auth.uid)) &&
+                           existsAfter(/databases/$(database)/documents/ReferralClaims/$(request.auth.uid)) &&
+                           getAfter(/databases/$(database)/documents/ReferralClaims/$(request.auth.uid)).data.referrerUserId == incoming().recipientId
+                         )
+                       );
+
+      allow update: if isValidId(notificationId) &&
+                       isSignedIn() &&
+                       isValidNotification(incoming()) &&
+                       incoming().recipientId == existing().recipientId &&
+                       incoming().createdAt == existing().createdAt && (
+                         isAdmin() ||
+                         (
+                           (existing().recipientId == request.auth.uid || existing().recipientId == 'ALL') &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['read'])
+                         )
+                       );
+
+      allow delete: if isValidId(notificationId) && isAdmin();
+    }
+
+    // 8. CustomerMessages (floating quick message drawer -> admin inbox & reply)
+    match /CustomerMessages/{messageId} {
+      allow get: if isValidId(messageId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(messageId) &&
+                       isSignedIn() &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().readByAdmin == false &&
+                       (!('readByCustomer' in incoming()) || incoming().readByCustomer == true) &&
+                       incoming().adminReply == '' &&
+                       incoming().keys().hasAll([
+                         'userId', 'customerName', 'text', 'adminReply', 'readByAdmin', 'createdAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'customerName', 'customerPhone', 'shopName', 'floor',
+                         'text', 'adminReply', 'readByAdmin', 'readByCustomer', 'createdAt'
+                       ]) &&
+                       isValidCustomerMessage(incoming());
+
+      allow update: if isValidId(messageId) &&
+                       isSignedIn() &&
+                       isValidCustomerMessage(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt && (
+                         (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+                           'adminReply', 'readByAdmin', 'readByCustomer', 'repliedAt'
+                         ])) ||
+                         (
+                           existing().userId == request.auth.uid &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['readByCustomer']) &&
+                           incoming().readByCustomer == true
+                         )
+                       );
+
+      allow delete: if isValidId(messageId) && (
+        isAdmin() || (isSignedIn() && existing().userId == request.auth.uid)
+      );
+    }
+
+    // 9. ReferralCodes (exact lookup by code, immutable once created)
+    match /ReferralCodes/{code} {
+      allow get: if isValidReferralCodeId(code) && isSignedIn();
+      allow list: if isAdmin();
+
+      allow create: if isValidReferralCodeId(code) &&
+                       isSignedIn() &&
+                       (isOwner(incoming().ownerUserId) || isAdmin()) &&
+                       incoming().keys().hasAll(['code', 'ownerUserId', 'createdAt']) &&
+                       incoming().keys().hasOnly(['code', 'ownerUserId', 'createdAt']) &&
+                       incoming().code == code &&
+                       isValidId(incoming().ownerUserId) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+
+      allow update: if false;
+      allow delete: if isValidReferralCodeId(code) && isAdmin();
+    }
+
+    // 10. ReferralClaims (one claim per claimer UID, atomically rewards referrer)
+    match /ReferralClaims/{claimerUid} {
+      allow get: if isValidId(claimerUid) && (isOwner(claimerUid) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(claimerUid) &&
+                       isOwner(claimerUid) &&
+                       !exists(/databases/$(database)/documents/ReferralClaims/$(claimerUid)) &&
+                       incoming().keys().hasAll(['claimerUserId', 'referrerUserId', 'code', 'rewardType', 'discountPercent', 'createdAt']) &&
+                       incoming().keys().hasOnly(['claimerUserId', 'referrerUserId', 'code', 'rewardType', 'discountPercent', 'createdAt']) &&
+                       incoming().claimerUserId == claimerUid &&
+                       isValidId(incoming().referrerUserId) &&
+                       incoming().referrerUserId != claimerUid &&
+                       isValidReferralCodeId(incoming().code) &&
+                       exists(/databases/$(database)/documents/ReferralCodes/$(incoming().code)) &&
+                       get(/databases/$(database)/documents/ReferralCodes/$(incoming().code)).data.ownerUserId == incoming().referrerUserId &&
+                       incoming().rewardType in ['DISCOUNT', 'FREE_DRINK'] &&
+                       incoming().discountPercent is int && incoming().discountPercent >= 0 && incoming().discountPercent <= 50 &&
+                       (!exists(/databases/$(database)/documents/CafeConfig/main) || (
+                         (!('referralEnabled' in get(/databases/$(database)/documents/CafeConfig/main).data) ||
+                           get(/databases/$(database)/documents/CafeConfig/main).data.referralEnabled == true) &&
+                         (!('referralRewardType' in get(/databases/$(database)/documents/CafeConfig/main).data) ||
+                           incoming().rewardType == get(/databases/$(database)/documents/CafeConfig/main).data.referralRewardType) &&
+                         (incoming().rewardType != 'DISCOUNT' ||
+                           !('referralDiscountPercent' in get(/databases/$(database)/documents/CafeConfig/main).data) ||
+                           incoming().discountPercent == get(/databases/$(database)/documents/CafeConfig/main).data.referralDiscountPercent)
+                       )) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+
+      allow update: if false;
+      allow delete: if isValidId(claimerUid) && isAdmin();
+    }
+  }
+}
