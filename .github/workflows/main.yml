@@ -8,6 +8,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - uses: actions/checkout@v4
 
@@ -17,8 +18,6 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-     
-
       - name: Create google-services.json
         run: echo '${{ secrets.GOOGLE_SERVICES_JSON }}' > app/google-services.json
 
@@ -27,18 +26,20 @@ jobs:
 
       - name: Build Debug APK
         run: ./gradlew assembleDebug
-- name: Decode Release Keystore
-    run: |
-      echo "${{ secrets.SIGNING_KEY_BASE64 }}" | base64 -d > release-key.keystore
 
-  - name: Sign APK
-    run: |
-      jarsigner -verbose -sigalg SHA256withRSA -digestalg SHA256 \
-        -keystore release-key.keystore \
-        -storepass "${{ secrets.KEY_STORE_PASSWORD }}" \
-        -keypass "${{ secrets.KEY_PASSWORD }}" \
-        app/build/outputs/apk/debug/app-debug.apk \
-        "${{ secrets.ALIAS_NAME }}"
+      - name: Decode Release Keystore
+        run: |
+          echo "${{ secrets.SIGNING_KEY_BASE64 }}" | base64 -d > release-key.keystore
+
+      - name: Sign APK
+        run: |
+          jarsigner -verbose -sigalg SHA256withRSA -digestalg SHA256 \
+            -keystore release-key.keystore \
+            -storepass "${{ secrets.KEY_STORE_PASSWORD }}" \
+            -keypass "${{ secrets.KEY_PASSWORD }}" \
+            app/build/outputs/apk/debug/app-debug.apk \
+            "${{ secrets.ALIAS_NAME }}"
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
