@@ -21,16 +21,17 @@ jobs:
       - name: Create google-services.json
         run: echo '${{ secrets.GOOGLE_SERVICES_JSON }}' > app/google-services.json
 
-      - name: Decode Release Keystore
-        run: |
-          echo "${{ secrets.SIGNING_KEY_BASE64 }}" | base64 -d > release-key.keystore
-          cp release-key.keystore debug.keystore
+      - name: Create Debug Keystore
+        run: keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
       - name: Build Debug APK
         run: ./gradlew assembleDebug
+
+      - name: Decode Release Keystore
+        run: echo "${{ secrets.SIGNING_KEY_BASE64 }}" | base64 -d > release-key.keystore
 
       - name: Sign APK
         run: |
