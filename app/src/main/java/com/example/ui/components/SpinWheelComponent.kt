@@ -369,6 +369,8 @@ fun SpinWheel(
       }
     }
 
+  val pointerPath = remember { Path() }
+
   Box(
     modifier = modifier,
     contentAlignment = Alignment.Center,
@@ -428,13 +430,11 @@ fun SpinWheel(
         style = Stroke(width = 6f),
       )
 
-      val pointerPath =
-        Path().apply {
-          moveTo(center.x, center.y - radius + 22f)
-          lineTo(center.x - 14f, center.y - radius - 4f)
-          lineTo(center.x + 14f, center.y - radius - 4f)
-          close()
-        }
+      pointerPath.reset()
+      pointerPath.moveTo(center.x, center.y - radius + 22f)
+      pointerPath.lineTo(center.x - 14f, center.y - radius - 4f)
+      pointerPath.lineTo(center.x + 14f, center.y - radius - 4f)
+      pointerPath.close()
       drawPath(pointerPath, color = pointerColor)
 
       drawCircle(color = CardWarmWhite, radius = radius * 0.12f, center = center)

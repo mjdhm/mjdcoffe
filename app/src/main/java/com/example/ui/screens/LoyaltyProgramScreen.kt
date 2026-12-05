@@ -78,6 +78,7 @@ fun RewardsWalletHeaderCard(
 ) {
   val totalFreeDrinks = (coupon?.freeDrinksAvailable ?: 0L) + (userProfile?.freeDrinkCredits ?: 0L)
   val effectiveDiscount = CafeFormatters.effectiveDiscountPercent(userProfile)
+  val effectiveReferralDiscount = CafeFormatters.effectiveReferralDiscountPercent(userProfile)
   val remainingDiscountMs = CafeFormatters.remainingDiscountExpiryMs(userProfile)
   val expiredDiscount = CafeFormatters.isDiscountExpired(userProfile)
 
@@ -93,19 +94,28 @@ fun RewardsWalletHeaderCard(
     ) {
       Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("محفظة المكافآت والحسومات", style = MaterialTheme.typography.titleLarge)
+        val discountParts =
+          buildList {
+            if (effectiveDiscount > 0L) {
+              add("حسم الدولاب: $effectiveDiscount% (${CafeFormatters.formatRemainingDurationAr(remainingDiscountMs)})")
+            }
+            if (effectiveReferralDiscount > 0L) {
+              add("حسم كود الدعوة: $effectiveReferralDiscount%")
+            }
+          }
         Text(
           text =
             when {
-              effectiveDiscount > 0L ->
-                "مشروبات مجانية: $totalFreeDrinks • حسم الطلب التالي: $effectiveDiscount% (ينتهي خلال ${CafeFormatters.formatRemainingDurationAr(remainingDiscountMs)})"
+              discountParts.isNotEmpty() ->
+                "مشروبات مجانية: $totalFreeDrinks • " + discountParts.joinToString(" + ")
               expiredDiscount ->
-                "مشروبات مجانية: $totalFreeDrinks • انتهت صلاحية الحسم السابق بعد مرور 24 ساعة"
+                "مشروبات مجانية: $totalFreeDrinks • انتهت صلاحية حسم الدولاب السابق بعد مرور 24 ساعة"
               else ->
                 "مشروبات مجانية: $totalFreeDrinks • لا يوجد حسم فعّال حالياً"
             },
           style = MaterialTheme.typography.bodyMedium,
           color =
-            if (expiredDiscount) MaterialTheme.colorScheme.error
+            if (expiredDiscount && effectiveReferralDiscount == 0L) MaterialTheme.colorScheme.error
             else MaterialTheme.colorScheme.onSurfaceVariant,
         )
       }

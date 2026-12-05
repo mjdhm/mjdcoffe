@@ -90,6 +90,7 @@ service cloud.firestore {
              (!('lastFreeDrinkSpinCount' in data) || (data.lastFreeDrinkSpinCount is int && data.lastFreeDrinkSpinCount >= 0 && data.lastFreeDrinkSpinCount <= 1000000)) &&
              (!('discountGrantedAt' in data) || (data.discountGrantedAt is timestamp && data.discountGrantedAt <= request.time)) &&
              data.activeDiscountPercent is int && data.activeDiscountPercent >= 0 && data.activeDiscountPercent <= 100 &&
+             (!('referralDiscountPercent' in data) || (data.referralDiscountPercent is int && data.referralDiscountPercent >= 0 && data.referralDiscountPercent <= 100)) &&
              data.freeDrinkCredits is int && data.freeDrinkCredits >= 0 && data.freeDrinkCredits <= 100 &&
              (!('referralCode' in data) || (data.referralCode is string && (data.referralCode == '' || isValidReferralCodeId(data.referralCode)))) &&
              (!('referredByCode' in data) || (data.referredByCode is string && data.referredByCode.size() <= 16)) &&
@@ -171,6 +172,10 @@ service cloud.firestore {
              (!('referralEnabled' in data) || data.referralEnabled is bool) &&
              (!('referralRewardType' in data) || (data.referralRewardType is string && data.referralRewardType in ['DISCOUNT', 'FREE_DRINK'])) &&
              (!('referralDiscountPercent' in data) || (data.referralDiscountPercent is int && data.referralDiscountPercent >= 1 && data.referralDiscountPercent <= 50)) &&
+             (!('statusNoticeVisible' in data) || data.statusNoticeVisible is bool) &&
+             (!('workingHoursVisible' in data) || data.workingHoursVisible is bool) &&
+             (!('workingHoursText' in data) || (data.workingHoursText is string && data.workingHoursText.size() <= 120)) &&
+             (!('closedStatusMessage' in data) || (data.closedStatusMessage is string && data.closedStatusMessage.size() <= 160)) &&
              data.currencyLabel is string && data.currencyLabel.size() >= 1 && data.currencyLabel.size() <= 12 &&
              data.wheelPrizes is list && data.wheelPrizes.size() >= 1 && data.wheelPrizes.size() <= 12 && data.wheelPrizes[0] is map &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -247,7 +252,7 @@ service cloud.firestore {
                          'userId', 'fullName', 'phone', 'shopName', 'floor', 'email', 'avatarImageUrl', 'fcmToken',
                          'balance', 'outstandingDues', 'accountStatus', 'totalOrders', 'completedOrders',
                          'recentOrderIds', 'lastOrderId', 'lastOrderStatus', 'lastSpinAt', 'spinCount',
-                         'lastFreeDrinkSpinCount', 'discountGrantedAt', 'activeDiscountPercent', 'freeDrinkCredits',
+                         'lastFreeDrinkSpinCount', 'discountGrantedAt', 'activeDiscountPercent', 'referralDiscountPercent', 'freeDrinkCredits',
                          'referralCode', 'referredByCode', 'referredByUserId', 'customFieldValues', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidUser(incoming()) && (
@@ -262,6 +267,7 @@ service cloud.firestore {
                            incoming().completedOrders == 0 &&
                            incoming().recentOrderIds.size() == 0 &&
                            incoming().activeDiscountPercent == 0 &&
+                           (!('referralDiscountPercent' in incoming()) || incoming().referralDiscountPercent == 0) &&
                            incoming().freeDrinkCredits == 0 &&
                            (!('spinCount' in incoming()) || incoming().spinCount == 0) &&
                            (!('lastFreeDrinkSpinCount' in incoming()) || incoming().lastFreeDrinkSpinCount == 0) &&
@@ -285,7 +291,7 @@ service cloud.firestore {
         'fullName', 'phone', 'shopName', 'floor', 'email', 'avatarImageUrl', 'fcmToken',
         'balance', 'outstandingDues', 'accountStatus', 'totalOrders', 'completedOrders',
         'recentOrderIds', 'lastOrderId', 'lastOrderStatus', 'lastSpinAt', 'spinCount',
-        'lastFreeDrinkSpinCount', 'discountGrantedAt', 'activeDiscountPercent', 'freeDrinkCredits',
+        'lastFreeDrinkSpinCount', 'discountGrantedAt', 'activeDiscountPercent', 'referralDiscountPercent', 'freeDrinkCredits',
         'referralCode', 'referredByCode', 'referredByUserId', 'customFieldValues', 'updatedAt'
       ])) ||
       (isOwner(userId) && (
@@ -316,9 +322,13 @@ service cloud.firestore {
         (
           affected.hasOnly([
             'recentOrderIds', 'lastOrderId', 'lastOrderStatus',
-            'activeDiscountPercent', 'freeDrinkCredits', 'updatedAt'
+            'activeDiscountPercent', 'referralDiscountPercent', 'freeDrinkCredits', 'updatedAt'
           ]) &&
-          incoming().freeDrinkCredits <= existing().freeDrinkCredits
+          incoming().freeDrinkCredits <= existing().freeDrinkCredits &&
+          incoming().activeDiscountPercent <= existing().activeDiscountPercent &&
+          (!('referralDiscountPercent' in incoming()) ||
+            (!('referralDiscountPercent' in existing()) && incoming().referralDiscountPercent == 0) ||
+            ('referralDiscountPercent' in existing() && incoming().referralDiscountPercent <= existing().referralDiscountPercent))
         ) ||
         (
           affected.hasOnly([
@@ -359,12 +369,10 @@ service cloud.firestore {
             incoming().freeDrinkCredits == existing().freeDrinkCredits + 1
           ) ||
           (
-            affected.hasOnly(['activeDiscountPercent', 'discountGrantedAt', 'updatedAt']) &&
+            affected.hasOnly(['referralDiscountPercent', 'updatedAt']) &&
             getAfter(/databases/$(database)/documents/ReferralClaims/$(request.auth.uid)).data.rewardType == 'DISCOUNT' &&
-            incoming().activeDiscountPercent >= 1 &&
-            incoming().activeDiscountPercent <= 50 &&
-            incoming().discountGrantedAt is timestamp &&
-            incoming().discountGrantedAt <= request.time
+            incoming().referralDiscountPercent >= 1 &&
+            incoming().referralDiscountPercent <= 50
           )
         )
       );
@@ -511,6 +519,7 @@ service cloud.firestore {
                          'startSubtitle', 'startCardTitle', 'startCardSubtitle', 'startHighlights',
                          'startCustomFields', 'aboutTitle', 'aboutBody', 'copyrightText',
                          'referralEnabled', 'referralRewardType', 'referralDiscountPercent',
+                         'statusNoticeVisible', 'workingHoursVisible', 'workingHoursText', 'closedStatusMessage',
                          'currencyLabel', 'wheelPrizes', 'updatedAt'
                        ]) &&
                        isValidCafeConfig(incoming());
@@ -525,6 +534,7 @@ service cloud.firestore {
                          'startSubtitle', 'startCardTitle', 'startCardSubtitle', 'startHighlights',
                          'startCustomFields', 'aboutTitle', 'aboutBody', 'copyrightText',
                          'referralEnabled', 'referralRewardType', 'referralDiscountPercent',
+                         'statusNoticeVisible', 'workingHoursVisible', 'workingHoursText', 'closedStatusMessage',
                          'currencyLabel', 'wheelPrizes', 'updatedAt'
                        ]);
 

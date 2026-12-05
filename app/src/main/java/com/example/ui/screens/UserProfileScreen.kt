@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,6 +31,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Apartment
@@ -44,7 +47,9 @@ import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -58,6 +63,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -217,9 +223,11 @@ fun UserProfileScreen(
   onUpdateAvatar: (String) -> Unit = {},
   onRedeemReferralCode: (String, () -> Unit) -> Unit = { _, _ -> },
   onOpenAbout: () -> Unit = {},
+  onSignOut: () -> Unit = {},
   onBack: () -> Unit,
 ) {
   BackHandler(onBack = onBack)
+  var showSignOutDialog by remember { mutableStateOf(false) }
 
   Box(
     modifier = Modifier.fillMaxSize(),
@@ -423,6 +431,77 @@ fun UserProfileScreen(
           }
         }
       }
+
+      item(key = "profile_sign_out_section") {
+        Spacer(Modifier.height(4.dp))
+        OutlinedButton(
+          onClick = { showSignOutDialog = true },
+          shape = RoundedCornerShape(18.dp),
+          border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.65f)),
+          colors =
+            ButtonDefaults.outlinedButtonColors(
+              contentColor = MaterialTheme.colorScheme.error,
+            ),
+          modifier =
+            Modifier.fillMaxWidth()
+              .minimumInteractiveComponentSize()
+              .testTag("profile_sign_out_button"),
+        ) {
+          Icon(
+            imageVector = Icons.AutoMirrored.Filled.Logout,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+          )
+          Spacer(Modifier.width(8.dp))
+          Text(
+            text = stringResource(R.string.profile_sign_out),
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+          )
+        }
+        Spacer(Modifier.height(12.dp))
+      }
+    }
+
+    if (showSignOutDialog) {
+      AlertDialog(
+        onDismissRequest = { showSignOutDialog = false },
+        title = {
+          Text(
+            text = "تأكيد تسجيل الخروج",
+            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+          )
+        },
+        text = {
+          Text(
+            text = "هل تريد تسجيل الخروج من حسابك الحالي؟ ستتمكن من العودة لاحقاً عبر حساب Google.",
+            style = MaterialTheme.typography.bodyMedium,
+          )
+        },
+        confirmButton = {
+          Button(
+            onClick = {
+              showSignOutDialog = false
+              onSignOut()
+            },
+            colors =
+              ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.error,
+                contentColor = MaterialTheme.colorScheme.onError,
+              ),
+            modifier = Modifier.testTag("confirm_sign_out_button"),
+          ) {
+            Text(stringResource(R.string.profile_sign_out))
+          }
+        },
+        dismissButton = {
+          TextButton(
+            onClick = { showSignOutDialog = false },
+            modifier = Modifier.testTag("cancel_sign_out_button"),
+          ) {
+            Text("إلغاء")
+          }
+        },
+      )
     }
   }
 }
@@ -683,6 +762,15 @@ private fun ProfileIdentityHeroCard(
                   ),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.primary,
+              )
+            }
+            val validReferralDiscount = CafeFormatters.effectiveReferralDiscountPercent(profile)
+            if (validReferralDiscount > 0L) {
+              Text(
+                text = "حسم كود الدعوة الفعّال: $validReferralDiscount% على طلبك التالي (مستقل عن الدولاب)",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.testTag("profile_referral_discount_label"),
               )
             }
           }

@@ -2,11 +2,14 @@ package com.example.ui.components
 
 import android.util.Base64
 import android.util.LruCache
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -16,6 +19,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.LocalCafe
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -27,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -43,7 +49,7 @@ import com.example.ui.theme.ForestOpen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal object DataUriByteCache {
+object DataUriByteCache {
   private val cache = LruCache<String, ByteArray>(72)
 
   fun keyFor(dataUri: String): String {
@@ -68,6 +74,15 @@ internal object DataUriByteCache {
       cache.put(cacheKey, decoded)
     }
     return decoded
+  }
+
+  fun prewarmDataUris(keys: Collection<String>) {
+    keys.asSequence()
+      .map { it.trim() }
+      .filter { it.startsWith("data:image/") }
+      .distinct()
+      .take(60)
+      .forEach { decodeAndPut(it) }
   }
 }
 
@@ -116,18 +131,35 @@ fun CafeImage(
 
   if (isDataUri) {
     val cachedNow = remember(cleanKey) { DataUriByteCache.get(cleanKey) }
+    if (cachedNow != null) {
+      val cachedKey = remember(cleanKey) { DataUriByteCache.keyFor(cleanKey) }
+      val dataRequest =
+        remember(cachedKey, boundedSize, context) {
+          ImageRequest.Builder(context)
+            .data(cachedNow)
+            .memoryCacheKey("${cachedKey}_$boundedSize")
+            .size(boundedSize)
+            .crossfade(false)
+            .build()
+        }
+      AsyncImage(
+        model = dataRequest,
+        contentDescription = contentDescription,
+        contentScale = ContentScale.Crop,
+        modifier = modifier,
+      )
+      return
+    }
+
     val decodeState by
       produceState<DataUriDecodeState>(
-        initialValue =
-          if (cachedNow != null) DataUriDecodeState.Ready(cachedNow, DataUriByteCache.keyFor(cleanKey))
-          else DataUriDecodeState.Loading,
+        initialValue = DataUriDecodeState.Loading,
         key1 = cleanKey,
       ) {
         val hit = DataUriByteCache.get(cleanKey)
         if (hit != null) {
           value = DataUriDecodeState.Ready(hit, DataUriByteCache.keyFor(cleanKey))
         } else {
-          value = DataUriDecodeState.Loading
           val decoded = withContext(Dispatchers.Default) { DataUriByteCache.decodeAndPut(cleanKey) }
           value =
             if (decoded != null) {
@@ -203,28 +235,142 @@ fun CafeImage(
 
 @Composable
 fun CafeStatusPill(isOpen: Boolean, modifier: Modifier = Modifier) {
-  val bg = if (isOpen) ForestOpen.copy(alpha = 0.14f) else CrimsonClosed.copy(alpha = 0.14f)
-  val dot = if (isOpen) ForestOpen else CrimsonClosed
+  val bg = if (isOpen) ForestOpen else CrimsonClosed
   val label =
     if (isOpen) stringResource(R.string.cafe_status_open) else stringResource(R.string.cafe_status_closed)
 
   Surface(
     color = bg,
     shape = RoundedCornerShape(50),
+    border = BorderStroke(if (isOpen) 1.dp else 1.5.dp, Color.White.copy(alpha = if (isOpen) 0.35f else 0.65f)),
+    shadowElevation = 4.dp,
     modifier = modifier,
   ) {
     Row(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.Center,
-      modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+      modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
     ) {
-      Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(dot))
-      Spacer(Modifier.width(6.dp))
+      Box(modifier = Modifier.size(9.dp).clip(CircleShape).background(Color.White))
+      Spacer(Modifier.width(7.dp))
       Text(
         text = label,
-        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-        color = dot,
+        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+        color = Color.White,
       )
+    }
+  }
+}
+
+@Composable
+fun CafeWorkingHoursPill(
+  workingHoursText: String,
+  modifier: Modifier = Modifier,
+) {
+  if (workingHoursText.isBlank()) return
+  Surface(
+    color = Color.Black.copy(alpha = 0.45f),
+    shape = RoundedCornerShape(12.dp),
+    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+    modifier = modifier,
+  ) {
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
+      modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+    ) {
+      Icon(
+        imageVector = Icons.Filled.Schedule,
+        contentDescription = null,
+        tint = Color.White,
+        modifier = Modifier.size(14.dp),
+      )
+      Text(
+        text = "أوقات الدوام: $workingHoursText",
+        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+        color = Color.White,
+      )
+    }
+  }
+}
+
+@Composable
+fun CafeClosedStatusBanner(
+  closedMessage: String,
+  workingHoursText: String,
+  showWorkingHours: Boolean,
+  modifier: Modifier = Modifier,
+) {
+  Card(
+    shape = RoundedCornerShape(20.dp),
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
+    modifier = modifier.fillMaxWidth(),
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(16.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        Surface(
+          color = MaterialTheme.colorScheme.error,
+          shape = CircleShape,
+          modifier = Modifier.size(34.dp),
+        ) {
+          Box(contentAlignment = Alignment.Center) {
+            Icon(
+              imageVector = Icons.Filled.Schedule,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.onError,
+              modifier = Modifier.size(18.dp),
+            )
+          }
+        }
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = stringResource(R.string.cafe_status_closed),
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+            color = MaterialTheme.colorScheme.onErrorContainer,
+          )
+          Text(
+            text = closedMessage.ifBlank {
+              "المقهى مغلق حالياً ولا يستقبل طلبات عن بُعد في الوقت الحالي."
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.92f),
+          )
+        }
+      }
+
+      if (showWorkingHours && workingHoursText.isNotBlank()) {
+        Surface(
+          color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+          shape = RoundedCornerShape(12.dp),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.25f)),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.Schedule,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.error,
+              modifier = Modifier.size(17.dp),
+            )
+            Text(
+              text = "أوقات الدوام: $workingHoursText",
+              style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+              color = MaterialTheme.colorScheme.onSurface,
+            )
+          }
+        }
+      }
     }
   }
 }

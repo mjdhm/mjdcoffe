@@ -1,5 +1,5 @@
 {
-  "name": "Roast & Order",
+  "name": "majd caffe",
   "description": "Remote cafe ordering, live order tracking, loyalty coupons, spin wheel, and admin dashboard powered by Firebase Firestore.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

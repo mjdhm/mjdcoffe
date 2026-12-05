@@ -63,6 +63,7 @@ fun DrinkCustomizationSheet(
   menuCategories: List<MenuCategory> = emptyList(),
   currencyLabel: String,
   cafeOpen: Boolean,
+  statusNoticeVisible: Boolean = true,
   initialQuantity: Int = 1,
   initialSummary: String = "",
   confirmActionLabel: String = "أضف للسلة",
@@ -369,10 +370,10 @@ fun DrinkCustomizationSheet(
           Spacer(Modifier.width(8.dp))
           Text(
             text =
-              if (cafeOpen) {
-                "$confirmActionLabel • ${CafeFormatters.formatPrice(item.price * quantity, currencyLabel)}"
-              } else {
-                "المقهى مغلق حالياً"
+              when {
+                cafeOpen -> "$confirmActionLabel • ${CafeFormatters.formatPrice(item.price * quantity, currencyLabel)}"
+                statusNoticeVisible -> "المقهى مغلق حالياً"
+                else -> "استقبال الطلبات متوقف حالياً"
               },
             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
           )

@@ -134,4 +134,68 @@ class CartPricingTest {
     val duplicate = CartViewModel.appendInstructionChip(second, "بدون ثلج")
     assertEquals("سكر خفيف، بدون ثلج", duplicate)
   }
+
+  @Test
+  fun calculatePricing_combinesAndIsolatesReferralDiscountFromWheelDiscount() {
+    val grantedAtMs = 1_700_000_000_000L
+    val after48HoursMs = grantedAtMs + (CafeFormatters.TWENTY_FOUR_HOURS_MS * 2)
+    val within24HoursMs = grantedAtMs + 60_000L
+    val entries =
+      listOf(
+        CartEntry(menuItem = latte, quantity = 2),
+        CartEntry(menuItem = croissant, quantity = 1),
+      ) // subtotal = 400.0
+    val user =
+      UserProfile(
+        userId = "u1",
+        activeDiscountPercent = 15L,
+        discountGrantedAt = Timestamp(Date(grantedAtMs)),
+        referralDiscountPercent = 20L,
+      )
+
+    // Both active within 24h: 15% + 20% = 35% of 400 = 140
+    val combined =
+      CartViewModel.calculatePricing(
+        entries = entries,
+        userProfile = user,
+        loyaltyCoupon = null,
+        redeemLoyaltyDrink = false,
+        redeemWheelFreeDrink = false,
+        applyWheelDiscount = true,
+        nowMs = within24HoursMs,
+        applyReferralDiscount = true,
+      )
+    assertEquals(140.0, combined.discountAmount, 0.001)
+    assertEquals(260.0, combined.totalAmount, 0.001)
+
+    // Referral discount toggled off keeps only wheel discount (15% of 400 = 60)
+    val wheelOnly =
+      CartViewModel.calculatePricing(
+        entries = entries,
+        userProfile = user,
+        loyaltyCoupon = null,
+        redeemLoyaltyDrink = false,
+        redeemWheelFreeDrink = false,
+        applyWheelDiscount = true,
+        nowMs = within24HoursMs,
+        applyReferralDiscount = false,
+      )
+    assertEquals(60.0, wheelOnly.discountAmount, 0.001)
+    assertEquals(340.0, wheelOnly.totalAmount, 0.001)
+
+    // After 48h wheel expires, referral discount still remains valid (20% of 400 = 80)
+    val referralAfterWheelExpiry =
+      CartViewModel.calculatePricing(
+        entries = entries,
+        userProfile = user,
+        loyaltyCoupon = null,
+        redeemLoyaltyDrink = false,
+        redeemWheelFreeDrink = false,
+        applyWheelDiscount = true,
+        nowMs = after48HoursMs,
+        applyReferralDiscount = true,
+      )
+    assertEquals(80.0, referralAfterWheelExpiry.discountAmount, 0.001)
+    assertEquals(320.0, referralAfterWheelExpiry.totalAmount, 0.001)
+  }
 }

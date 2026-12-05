@@ -6,6 +6,7 @@ import com.example.data.AdminNavState
 import com.example.data.CachedCustomerRegistration
 import com.example.data.CafeConfig
 import com.example.data.CafeConfigCache
+import com.example.data.CafeFormatters
 import com.example.data.CafeNotification
 import com.example.data.CafeOrder
 import com.example.data.CartEntry
@@ -395,6 +396,11 @@ class UserRequestedFeaturesTest {
   fun promoAdLinksAndReferralSettingsRoundTripInConfigCache() {
     val cfg =
       CafeConfig(
+        open = false,
+        statusNoticeVisible = false,
+        workingHoursVisible = true,
+        workingHoursText = "يومياً من 8:00 ص حتى 10:00 م",
+        closedStatusMessage = "نعتذر، نفتح أبوابنا غداً الساعة 8 صباحاً",
         referralEnabled = true,
         referralRewardType = ReferralRewardType.FREE_DRINK.name,
         referralDiscountPercent = 20L,
@@ -422,7 +428,12 @@ class UserRequestedFeaturesTest {
       )
     val decoded = CafeConfigCache.deserialize(CafeConfigCache.serialize(cfg))
     assertNotNull(decoded)
-    assertTrue(decoded!!.referralEnabled)
+    assertFalse(decoded!!.open)
+    assertFalse(decoded.statusNoticeVisible)
+    assertTrue(decoded.workingHoursVisible)
+    assertEquals("يومياً من 8:00 ص حتى 10:00 م", decoded.workingHoursText)
+    assertEquals("نعتذر، نفتح أبوابنا غداً الساعة 8 صباحاً", decoded.closedStatusMessage)
+    assertTrue(decoded.referralEnabled)
     assertEquals(ReferralRewardType.FREE_DRINK.name, decoded.referralRewardType)
     assertEquals(20L, decoded.referralDiscountPercent)
     assertEquals(PromoLinkType.MENU_ITEM.name, decoded.promoAds[0].linkType)
@@ -440,6 +451,9 @@ class UserRequestedFeaturesTest {
     assertEquals(9, codeA.length)
     assertTrue(ReferralLogic.isValidCodeFormat(codeA))
     assertEquals("RO-ABC123", ReferralLogic.normalizeCode("  ro-abc 123  "))
+    assertEquals("RO-123456", ReferralLogic.normalizeCode("  ro–١٢٣٤٥٦ "))
+    assertEquals(20L, CafeFormatters.effectiveReferralDiscountPercent(UserProfile(referralDiscountPercent = 20L)))
+    assertEquals(100L, CafeFormatters.effectiveReferralDiscountPercent(UserProfile(referralDiscountPercent = 120L)))
     assertFalse(ReferralLogic.isValidCodeFormat("ab"))
 
     assertTrue(AdminEmailLogic.isProtectedPrimary("  MJD.ALHAMWI1994@GMAIL.COM "))

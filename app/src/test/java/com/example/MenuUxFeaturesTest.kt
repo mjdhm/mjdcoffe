@@ -6,6 +6,7 @@ import com.example.data.CustomizationMode
 import com.example.data.DrinkCustomizationLogic
 import com.example.data.FavoriteDrinksStore
 import com.example.data.MenuItem
+import com.example.data.MenuItemsCache
 import com.example.data.MenuRecommendationLogic
 import com.example.data.OrderItem
 import com.example.data.OrderStatus
@@ -238,5 +239,23 @@ class MenuUxFeaturesTest {
     assertEquals(1, merged.size)
     assertEquals(3, merged[0].quantity)
     assertEquals("كبير، سكر خفيف", merged[0].customizationSummary)
+  }
+
+  @Test
+  fun menuItemsCache_roundTripsItemsAndSkipsInvalidEntries() {
+    val items = listOf(espresso, latte.copy(featured = true), soldOutMocha)
+    val json = MenuItemsCache.serialize(items)
+    val decoded = MenuItemsCache.deserialize(json)
+
+    assertEquals(3, decoded.size)
+    assertEquals("esp", decoded[0].id)
+    assertEquals("إسبريسو دبل", decoded[0].name)
+    assertEquals(120.0, decoded[0].price, 0.001)
+    assertTrue(decoded[1].featured)
+    assertEquals(false, decoded[2].available)
+
+    // Corrupted JSON or null returns empty list safely
+    assertTrue(MenuItemsCache.deserialize(null).isEmpty())
+    assertTrue(MenuItemsCache.deserialize("{bad_json").isEmpty())
   }
 }

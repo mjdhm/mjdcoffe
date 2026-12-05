@@ -11,11 +11,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
@@ -62,6 +57,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,7 +66,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
-import androidx.core.content.res.ResourcesCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
@@ -80,18 +75,18 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import coil.imageLoader
 import com.example.auth.authStateFlow
+import com.example.auth.signOutUser
 import com.example.data.AdminEmailLogic
 import com.example.data.AdminNavState
 import com.example.data.CachedCustomerRegistration
 import com.example.data.CafeConfig
-import com.example.data.CafeConfigCache
 import com.example.data.CafeRepository
 import com.example.data.CustomerMessagesLogic
 import com.example.data.CustomerNavState
-import com.example.data.CustomerProfileCache
 import com.example.data.CustomerTab
+import com.example.data.MenuItem
+import com.example.data.MenuLayoutMode
 import com.example.data.NavHistoryStack
 import com.example.data.NotificationType
 import com.example.data.PromoAppPage
@@ -119,12 +114,11 @@ import com.example.ui.screens.findActivity
 import com.example.ui.screens.openAppNotificationSettings
 import com.example.ui.theme.CreamSand
 import com.example.ui.theme.RoastAndOrderTheme
-import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -168,17 +162,6 @@ class MainActivity : ComponentActivity() {
   }
 }
 
-private data class AppStartupSnapshot(
-  val auth: FirebaseAuth,
-  val db: FirebaseFirestore,
-  val initialUser: FirebaseUser?,
-  val configCache: CafeConfigCache,
-  val cachedConfig: CafeConfig,
-  val cachedForUid: CachedCustomerRegistration?,
-  val lastSavedRegistration: CachedCustomerRegistration?,
-  val initialCachedAdmin: Boolean,
-)
-
 @Composable
 fun AppNavigation(
   auth: FirebaseAuth? = null,
@@ -188,35 +171,8 @@ fun AppNavigation(
 ) {
   val context = LocalContext.current
   val startup by
-    produceState<AppStartupSnapshot?>(initialValue = null, key1 = auth) {
-      value =
-        withContext(Dispatchers.IO) {
-          val appCtx = context.applicationContext
-          runCatching { appCtx.imageLoader }
-          runCatching {
-            ResourcesCompat.getFont(appCtx, R.font.cairo)
-            ResourcesCompat.getFont(appCtx, R.font.plus_jakarta_sans)
-            ResourcesCompat.getFont(appCtx, R.font.playfair_display)
-          }
-          val cfgCache = CafeConfigCache(appCtx)
-          val profCache = CustomerProfileCache(appCtx)
-          val loadedConfig = cfgCache.load()
-          val initAuth = auth ?: Firebase.auth
-          val databaseId = appCtx.getString(R.string.firestore_database_id)
-          val initDb = FirebaseFirestore.getInstance(databaseId)
-          val currentUser = initAuth.currentUser
-          val uid = currentUser?.uid
-          AppStartupSnapshot(
-            auth = initAuth,
-            db = initDb,
-            initialUser = currentUser,
-            configCache = cfgCache,
-            cachedConfig = loadedConfig,
-            cachedForUid = uid?.let { profCache.getForUid(it) },
-            lastSavedRegistration = profCache.getLastSaved(),
-            initialCachedAdmin = uid?.let { profCache.isCachedAdmin(it) } ?: false,
-          )
-        }
+    produceState<PrewarmedStartup?>(initialValue = null, key1 = auth) {
+      value = RoastAndOrderApp.awaitStartup(context, auth)
     }
 
   val snapshot = startup
@@ -239,7 +195,9 @@ fun AppNavigation(
     val livePublicConfig by
       publicRepo.observePublicCafeConfig().collectAsStateWithLifecycle(initialValue = snapshot.cachedConfig)
     LaunchedEffect(livePublicConfig) {
-      withContext(Dispatchers.IO) { snapshot.configCache.save(livePublicConfig) }
+      if (livePublicConfig != snapshot.cachedConfig) {
+        withContext(Dispatchers.IO) { snapshot.configCache.save(livePublicConfig) }
+      }
     }
     RoastAndOrderTheme(cafeConfig = livePublicConfig) {
       AuthScreen(
@@ -254,10 +212,13 @@ fun AppNavigation(
         firestore = activeDb,
         firebaseAuth = activeAuth,
         initialCafeConfig = snapshot.cachedConfig,
+        initialMenuItems = snapshot.cachedMenuItems,
         initialCachedRegistration =
           snapshot.cachedForUid?.takeIf { it.userId == user.uid },
         initialLastSavedRegistration = snapshot.lastSavedRegistration,
         initialCachedAdmin = snapshot.initialCachedAdmin,
+        initialFavorites = snapshot.initialFavorites,
+        initialMenuLayoutMode = snapshot.initialMenuLayoutMode,
         pendingOrderId = pendingOrderId,
         pendingAdminAlert = pendingAdminAlert,
         onDeepLinkHandled = onDeepLinkHandled,
@@ -272,9 +233,12 @@ private fun AuthenticatedCafeApp(
   firestore: FirebaseFirestore,
   firebaseAuth: FirebaseAuth,
   initialCafeConfig: CafeConfig,
+  initialMenuItems: List<MenuItem>,
   initialCachedRegistration: CachedCustomerRegistration?,
   initialLastSavedRegistration: CachedCustomerRegistration?,
   initialCachedAdmin: Boolean,
+  initialFavorites: Set<String>,
+  initialMenuLayoutMode: MenuLayoutMode,
   pendingOrderId: String?,
   pendingAdminAlert: Boolean,
   onDeepLinkHandled: () -> Unit,
@@ -301,8 +265,11 @@ private fun AuthenticatedCafeApp(
       sharedRepository = sharedRepository,
       isAdmin = isAdmin,
       initialCafeConfig = initialCafeConfig,
+      initialMenuItems = initialMenuItems,
       initialCachedRegistration = initialCachedRegistration,
       initialLastSavedRegistration = initialLastSavedRegistration,
+      initialFavorites = initialFavorites,
+      initialMenuLayoutMode = initialMenuLayoutMode,
       pendingOrderId = pendingOrderId,
       pendingAdminAlert = pendingAdminAlert,
       onDeepLinkHandled = onDeepLinkHandled,
@@ -317,8 +284,11 @@ private fun AuthenticatedCafeShell(
   sharedRepository: CafeRepository,
   isAdmin: Boolean,
   initialCafeConfig: CafeConfig,
+  initialMenuItems: List<MenuItem>,
   initialCachedRegistration: CachedCustomerRegistration?,
   initialLastSavedRegistration: CachedCustomerRegistration?,
+  initialFavorites: Set<String>,
+  initialMenuLayoutMode: MenuLayoutMode,
   pendingOrderId: String?,
   pendingAdminAlert: Boolean,
   onDeepLinkHandled: () -> Unit,
@@ -343,8 +313,11 @@ private fun AuthenticatedCafeShell(
               isAdminUser = isAdmin,
               appContext = app,
               initialCafeConfig = initialCafeConfig,
+              initialMenuItems = initialMenuItems,
               initialCachedRegistration = initialCachedRegistration,
               initialLastSavedRegistration = initialLastSavedRegistration,
+              initialFavorites = initialFavorites,
+              initialMenuLayoutMode = initialMenuLayoutMode,
             )
           }
         },
@@ -492,8 +465,9 @@ private fun AuthenticatedCafeShell(
         notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
       }
     } else {
-      CafeNotificationHelper.scheduleBackgroundSync(context)
       CafeNotificationHelper.startAdminListenerServiceIfEligible(context, isAdminUser = isAdmin)
+      delay(1500L)
+      CafeNotificationHelper.scheduleBackgroundSync(context)
       viewModel.resyncFcmRegistration()
     }
   }
@@ -950,11 +924,14 @@ private fun AuthenticatedCafeShell(
       Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
         val customerOrders = (customerOrdersState as? UiState.Success)?.data ?: emptyList()
         val menuItems = (menuItemsState as? UiState.Success)?.data ?: emptyList()
-        val handleReorder: (com.example.data.CafeOrder) -> Unit = { order ->
-          if (cartViewModel.reorderFromOrder(order, menuItems, cafeConfig.open)) {
-            pushCustomerNav { CustomerNavState(selectedTab = CustomerTab.CART) }
+        val handleReorder: (com.example.data.CafeOrder) -> Unit =
+          remember(cartViewModel, menuItems, cafeConfig.open) {
+            { order ->
+              if (cartViewModel.reorderFromOrder(order, menuItems, cafeConfig.open)) {
+                pushCustomerNav { CustomerNavState(selectedTab = CustomerTab.CART) }
+              }
+            }
           }
-        }
 
         val transitionKey =
           Triple(
@@ -962,29 +939,28 @@ private fun AuthenticatedCafeShell(
             customerNavState.showNotificationsScreen,
             customerNavState.selectedTab to !trackedOrderId.isNullOrBlank(),
           )
+        val screenStateHolder = rememberSaveableStateHolder()
 
-        AnimatedContent(
-          targetState = transitionKey,
-          transitionSpec = { fadeIn(tween(120)) togetherWith fadeOut(tween(90)) },
-          label = "customer_screen_transition",
-          modifier = Modifier.fillMaxSize(),
-        ) { (isProfile, isNotifs, tabPair) ->
-          val (tabIndex, hasTrackedOrder) = tabPair
-          when {
-            isProfile ->
-              UserProfileScreen(
-                cafeConfig = cafeConfig,
-                userProfileState = userProfileState,
-                isSaving = isSavingProfile,
-                isRedeemingReferral = isRedeemingReferral,
-                onSaveProfile = viewModel::updateProfile,
-                onUpdateAvatar = viewModel::updateCustomerAvatar,
-                onRedeemReferralCode = viewModel::redeemReferralCode,
-                onOpenAbout = {
-                  pushCustomerNav { it.copy(showAboutDialog = true) }
-                },
-                onBack = { popCustomerNav() },
-              )
+        Box(modifier = Modifier.fillMaxSize()) {
+          screenStateHolder.SaveableStateProvider(key = transitionKey) {
+            val (isProfile, isNotifs, tabPair) = transitionKey
+            val (tabIndex, hasTrackedOrder) = tabPair
+            when {
+              isProfile ->
+                UserProfileScreen(
+                  cafeConfig = cafeConfig,
+                  userProfileState = userProfileState,
+                  isSaving = isSavingProfile,
+                  isRedeemingReferral = isRedeemingReferral,
+                  onSaveProfile = viewModel::updateProfile,
+                  onUpdateAvatar = viewModel::updateCustomerAvatar,
+                  onRedeemReferralCode = viewModel::redeemReferralCode,
+                  onOpenAbout = {
+                    pushCustomerNav { it.copy(showAboutDialog = true) }
+                  },
+                  onSignOut = { signOutUser(context, scope) },
+                  onBack = { popCustomerNav() },
+                )
 
             isNotifs ->
               NotificationsScreen(
@@ -1079,7 +1055,7 @@ private fun AuthenticatedCafeShell(
                   onRemoveItem = cartViewModel::removeItem,
                   onClearCart = cartViewModel::clearCart,
                   onCustomizeEntry = cartViewModel::updateEntryCustomization,
-                  onConfirmOrder = { name, phone, shop, floor, note, _, useLoyalty, useWheelFree, useDiscount ->
+                  onConfirmOrder = { name, phone, shop, floor, note, _, useLoyalty, useWheelFree, useDiscount, useReferralDiscount ->
                     cartViewModel.confirmOrder(
                       cafeOpen = cafeConfig.open,
                       userProfile = userProfile,
@@ -1094,6 +1070,7 @@ private fun AuthenticatedCafeShell(
                       redeemWheelFreeDrink = useWheelFree,
                       applyWheelDiscount = useDiscount,
                       popularItemIds = popularItemIds,
+                      applyReferralDiscount = useReferralDiscount,
                       onSuccess = { orderId ->
                         pushCustomerNav {
                           CustomerNavState(
@@ -1146,6 +1123,7 @@ private fun AuthenticatedCafeShell(
                 couponState = loyaltyCouponState,
                 onSpinPrize = viewModel::claimWheelPrize,
               )
+            }
           }
         }
 

@@ -90,6 +90,7 @@ class ImageAndResetLogicTest {
         "lastFreeDrinkSpinCount",
         "discountGrantedAt",
         "activeDiscountPercent",
+        "referralDiscountPercent",
         "freeDrinkCredits",
         "referralCode",
         "referredByCode",
@@ -119,6 +120,7 @@ class ImageAndResetLogicTest {
     assertEquals(0L, statsOnly["completedOrders"])
     assertEquals(emptyList<String>(), statsOnly["recentOrderIds"])
     assertEquals(0L, statsOnly["activeDiscountPercent"])
+    assertEquals(0L, statsOnly["referralDiscountPercent"])
     assertEquals(0L, statsOnly["freeDrinkCredits"])
     assertEquals(0L, statsOnly["spinCount"])
     assertEquals(0L, statsOnly["lastFreeDrinkSpinCount"])

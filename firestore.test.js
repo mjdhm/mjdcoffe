@@ -300,6 +300,32 @@ test("MenuItems & CafeConfig: catalog readable by signed-in users, writable only
   await assertSucceeds(adminDb.collection("MenuItems").doc("m1").set(validMenuItemPayload()));
   await assertSucceeds(adminDb.collection("CafeConfig").doc("main").set(validConfigPayload()));
 
+  // Verified admin can update customizable working hours, closed message, and visibility toggles
+  await assertSucceeds(
+    adminDb.collection("CafeConfig").doc("main").update({
+      open: false,
+      statusNoticeVisible: false,
+      workingHoursVisible: true,
+      workingHoursText: "يومياً 8:00 ص - 10:00 م",
+      closedStatusMessage: "نستأنف استقبال الطلبات غداً صباحاً.",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Oversized workingHoursText or non-boolean statusNoticeVisible rejected
+  await assertFails(
+    adminDb.collection("CafeConfig").doc("main").update({
+      workingHoursText: "a".repeat(121),
+      updatedAt: pastDate(800),
+    })
+  );
+  await assertFails(
+    adminDb.collection("CafeConfig").doc("main").update({
+      statusNoticeVisible: "true",
+      updatedAt: pastDate(700),
+    })
+  );
+
   // Signed-in customer reads menu and config
   await assertSucceeds(aliceDb.collection("MenuItems").get());
   await assertSucceeds(aliceDb.collection("CafeConfig").doc("main").get());
@@ -786,11 +812,90 @@ test("ReferralCodes & ReferralClaims: unique code redemption rewards referrer at
     updatedAt: pastDate(200),
   });
   charlieBatch.update(charlieDb.collection("Users").doc(BOB_UID), {
+    referralDiscountPercent: 20,
+    updatedAt: pastDate(200),
+  });
+  await assertSucceeds(charlieBatch.commit());
+});
+
+test("Referral discount and spin wheel discount coexist independently on referrer", async () => {
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieUid = "charlie_coexist_1";
+  const charlieDb = testEnv.authenticatedContext(charlieUid).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+
+  await assertSucceeds(adminDb.collection("CafeConfig").doc("main").set(validConfigPayload({
+    referralEnabled: true,
+    referralRewardType: "DISCOUNT",
+    referralDiscountPercent: 20,
+  })));
+  await assertSucceeds(bobDb.collection("Users").doc(BOB_UID).set(validUserPayload(BOB_UID, {
+    referralCode: "RO-BOB002",
+  })));
+  await assertSucceeds(bobDb.collection("ReferralCodes").doc("RO-BOB002").set({
+    code: "RO-BOB002",
+    ownerUserId: BOB_UID,
+    createdAt: pastDate(2000),
+  }));
+  await assertSucceeds(charlieDb.collection("Users").doc(charlieUid).set(validUserPayload(charlieUid)));
+
+  // Bob wins 10% spin wheel discount first
+  await assertSucceeds(bobDb.collection("Users").doc(BOB_UID).update({
+    lastSpinAt: pastDate(1000),
+    spinCount: 1,
+    activeDiscountPercent: 10,
+    discountGrantedAt: pastDate(1000),
+    updatedAt: pastDate(1000),
+  }));
+
+  // Charlie redeems Bob's referral code (20% referral discount)
+  const batch = charlieDb.batch();
+  batch.set(charlieDb.collection("ReferralClaims").doc(charlieUid), {
+    claimerUserId: charlieUid,
+    referrerUserId: BOB_UID,
+    code: "RO-BOB002",
+    rewardType: "DISCOUNT",
+    discountPercent: 20,
+    createdAt: pastDate(500),
+  });
+  batch.update(charlieDb.collection("Users").doc(charlieUid), {
+    referredByCode: "RO-BOB002",
+    referredByUserId: BOB_UID,
+    updatedAt: pastDate(500),
+  });
+  batch.update(charlieDb.collection("Users").doc(BOB_UID), {
+    referralDiscountPercent: 20,
+    updatedAt: pastDate(500),
+  });
+  await assertSucceeds(batch.commit());
+
+  const bobDoc = await bobDb.collection("Users").doc(BOB_UID).get();
+  if (bobDoc.data().activeDiscountPercent !== 10 || bobDoc.data().referralDiscountPercent !== 20) {
+    throw new Error(`Expected activeDiscountPercent=10 and referralDiscountPercent=20, got ${JSON.stringify(bobDoc.data())}`);
+  }
+
+  // Attempting to overwrite activeDiscountPercent via referral batch fails
+  const frankUid = "frank_coexist_2";
+  const frankDb = testEnv.authenticatedContext(frankUid).firestore();
+  await assertSucceeds(frankDb.collection("Users").doc(frankUid).set(validUserPayload(frankUid)));
+  const badBatch = frankDb.batch();
+  badBatch.set(frankDb.collection("ReferralClaims").doc(frankUid), {
+    claimerUserId: frankUid,
+    referrerUserId: BOB_UID,
+    code: "RO-BOB002",
+    rewardType: "DISCOUNT",
+    discountPercent: 20,
+    createdAt: pastDate(200),
+  });
+  badBatch.update(frankDb.collection("Users").doc(BOB_UID), {
     activeDiscountPercent: 20,
     discountGrantedAt: pastDate(200),
     updatedAt: pastDate(200),
   });
-  await assertSucceeds(charlieBatch.commit());
+  await assertFails(badBatch.commit());
 });
 
 test("CustomerMessages: readByCustomer tracks unread replies and clears only by owner", async () => {

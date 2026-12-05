@@ -416,6 +416,7 @@ class CafeRepository(
             "completedOrders" to 0L,
             "recentOrderIds" to emptyList<String>(),
             "activeDiscountPercent" to 0L,
+            "referralDiscountPercent" to 0L,
             "freeDrinkCredits" to 0L,
             "spinCount" to 0L,
             "lastFreeDrinkSpinCount" to 0L,
@@ -677,6 +678,7 @@ class CafeRepository(
     redeemWheelFreeDrink: Boolean,
     applyWheelDiscount: Boolean,
     popularItemIds: Set<String> = emptySet(),
+    applyReferralDiscount: Boolean = true,
   ): Result<String> {
     var path = "Orders"
     return try {
@@ -721,10 +723,18 @@ class CafeRepository(
           else -> 0.0
         }
 
-      val validDiscountPercent = CafeFormatters.effectiveDiscountPercent(userProfile)
+      val validWheelDiscountPercent = CafeFormatters.effectiveDiscountPercent(userProfile)
+      val validReferralDiscountPercent = CafeFormatters.effectiveReferralDiscountPercent(userProfile)
+      val appliedWheelPercent =
+        if (!usingFreeDrink && applyWheelDiscount && validWheelDiscountPercent > 0L) validWheelDiscountPercent
+        else 0L
+      val appliedReferralPercent =
+        if (!usingFreeDrink && applyReferralDiscount && validReferralDiscountPercent > 0L) validReferralDiscountPercent
+        else 0L
+      val combinedDiscountPercent = (appliedWheelPercent + appliedReferralPercent).coerceIn(0L, 100L)
       val percentDiscount =
-        if (!usingFreeDrink && applyWheelDiscount && validDiscountPercent > 0L) {
-          subtotal * (validDiscountPercent.toDouble() / 100.0)
+        if (combinedDiscountPercent > 0L) {
+          subtotal * (combinedDiscountPercent.toDouble() / 100.0)
         } else {
           0.0
         }
@@ -769,20 +779,24 @@ class CafeRepository(
         } else {
           userProfile.freeDrinkCredits
         }
-      // Active discount is applied on the next order or cleared once expired after 24h
-      val updatedDiscount =
+      // Active spin discount is applied on the next order or cleared once expired after 24h;
+      // referral discount is tracked independently and cleared only when applied.
+      val updatedWheelDiscount =
         when {
-          !usingFreeDrink && applyWheelDiscount && validDiscountPercent > 0L -> 0L
+          appliedWheelPercent > 0L -> 0L
           CafeFormatters.isDiscountExpired(userProfile) -> 0L
           else -> userProfile.activeDiscountPercent
         }
+      val updatedReferralDiscount =
+        if (appliedReferralPercent > 0L) 0L else userProfile.referralDiscountPercent
 
       userRef.update(
         mapOf(
           "recentOrderIds" to updatedRecent,
           "lastOrderId" to orderId,
           "lastOrderStatus" to OrderStatus.PENDING.name,
-          "activeDiscountPercent" to updatedDiscount,
+          "activeDiscountPercent" to updatedWheelDiscount,
+          "referralDiscountPercent" to updatedReferralDiscount,
           "freeDrinkCredits" to updatedWheelFree,
           "updatedAt" to FieldValue.serverTimestamp(),
         )
@@ -800,89 +814,97 @@ class CafeRepository(
         ).await()
       }
 
-      // Check if this invitee has a linked referral code that hasn't been claimed yet
-      if (userProfile.referredByUserId.isNotBlank()) {
+      // Check if this invitee has a linked referral code that hasn't been claimed yet.
+      // Fallback to Firestore user doc if local profile state didn't carry referredByUserId yet.
+      var resolvedReferrerUid = userProfile.referredByUserId.trim()
+      var resolvedReferredByCode = userProfile.referredByCode.trim()
+      if (resolvedReferrerUid.isBlank()) {
+        val freshUserSnap = runCatching { userRef.get().await() }.getOrNull()
+        resolvedReferrerUid = freshUserSnap?.getString("referredByUserId").orEmpty().trim()
+        resolvedReferredByCode = freshUserSnap?.getString("referredByCode").orEmpty().trim()
+      }
+
+      if (resolvedReferrerUid.isNotBlank() && resolvedReferrerUid != uid) {
         try {
           val claimRef = db.collection("ReferralClaims").document(uid)
           path = claimRef.path
           val claimSnap = claimRef.get().await()
           if (!claimSnap.exists()) {
-            val referrerUid = userProfile.referredByUserId.trim()
-            if (referrerUid.isNotBlank() && referrerUid != uid) {
-              val configRef = db.collection("CafeConfig").document("main")
-              val configSnap = configRef.get().await()
-              val configObj =
-                if (configSnap.exists()) {
-                  configSnap.toObject(CafeConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    ?: CafeConfig()
-                } else {
-                  CafeConfig()
-                }
-
-              if (configObj.referralEnabled) {
-                val rewardType = ReferralRewardType.fromRaw(configObj.referralRewardType)
-                val discountPct =
-                  if (rewardType == ReferralRewardType.DISCOUNT) {
-                    configObj.referralDiscountPercent.coerceIn(1L, 50L)
-                  } else {
-                    0L
-                  }
-
-                val refBatch = db.batch()
-                refBatch.set(
-                  claimRef,
-                  mapOf(
-                    "claimerUserId" to uid,
-                    "referrerUserId" to referrerUid,
-                    "code" to userProfile.referredByCode,
-                    "rewardType" to rewardType.name,
-                    "discountPercent" to discountPct,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                  ),
-                )
-
-                val referrerRef = db.collection("Users").document(referrerUid)
-                if (rewardType == ReferralRewardType.FREE_DRINK) {
-                  refBatch.update(
-                    referrerRef,
-                    mapOf(
-                      "freeDrinkCredits" to FieldValue.increment(1L),
-                      "updatedAt" to FieldValue.serverTimestamp(),
-                    ),
-                  )
-                } else {
-                  refBatch.update(
-                    referrerRef,
-                    mapOf(
-                      "activeDiscountPercent" to discountPct,
-                      "discountGrantedAt" to FieldValue.serverTimestamp(),
-                      "updatedAt" to FieldValue.serverTimestamp(),
-                    ),
-                  )
-                }
-
-                val rewardDesc =
-                  if (rewardType == ReferralRewardType.FREE_DRINK) "مشروب مجاني"
-                  else "حسم $discountPct%"
-                val notifRef = db.collection("Notifications").document()
-                refBatch.set(
-                  notifRef,
-                  mapOf(
-                    "recipientId" to referrerUid,
-                    "title" to "تفعيل مكافأة كود الدعوة 🎉",
-                    "body" to "قام صديقك المدعو بعملية طلبه الأول من المقهى ($cleanShopName)! تم تفعيل مكافأتك بنجاح ($rewardDesc).",
-                    "type" to NotificationType.LOYALTY_REWARD.name,
-                    "orderId" to orderId,
-                    "read" to false,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                  ),
-                )
-                refBatch.commit().await()
+            val configRef = db.collection("CafeConfig").document("main")
+            val configSnap = configRef.get().await()
+            val configObj =
+              if (configSnap.exists()) {
+                configSnap.toObject(CafeConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                  ?: CafeConfig()
+              } else {
+                CafeConfig()
               }
+
+            if (configObj.referralEnabled) {
+              val rewardType = ReferralRewardType.fromRaw(configObj.referralRewardType)
+              val discountPct =
+                if (rewardType == ReferralRewardType.DISCOUNT) {
+                  configObj.referralDiscountPercent.coerceIn(1L, 50L)
+                } else {
+                  0L
+                }
+
+              val refBatch = db.batch()
+              refBatch.set(
+                claimRef,
+                mapOf(
+                  "claimerUserId" to uid,
+                  "referrerUserId" to resolvedReferrerUid,
+                  "code" to resolvedReferredByCode,
+                  "rewardType" to rewardType.name,
+                  "discountPercent" to discountPct,
+                  "createdAt" to FieldValue.serverTimestamp(),
+                ),
+              )
+
+              val referrerRef = db.collection("Users").document(resolvedReferrerUid)
+              if (rewardType == ReferralRewardType.FREE_DRINK) {
+                refBatch.update(
+                  referrerRef,
+                  mapOf(
+                    "freeDrinkCredits" to FieldValue.increment(1L),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                  ),
+                )
+              } else {
+                refBatch.update(
+                  referrerRef,
+                  mapOf(
+                    "referralDiscountPercent" to discountPct,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                  ),
+                )
+              }
+
+              val rewardDesc =
+                if (rewardType == ReferralRewardType.FREE_DRINK) "مشروب مجاني"
+                else "حسم $discountPct% من الدعوة"
+              val notifRef = db.collection("Notifications").document()
+              refBatch.set(
+                notifRef,
+                mapOf(
+                  "recipientId" to resolvedReferrerUid,
+                  "title" to "تفعيل مكافأة كود الدعوة 🎉",
+                  "body" to "قام صديقك المدعو بعملية طلبه الأول من المقهى ($cleanShopName)! تم تفعيل مكافأتك بنجاح ($rewardDesc).",
+                  "type" to NotificationType.LOYALTY_REWARD.name,
+                  "orderId" to orderId,
+                  "read" to false,
+                  "createdAt" to FieldValue.serverTimestamp(),
+                ),
+              )
+              refBatch.commit().await()
             }
           }
+        } catch (e: CancellationException) {
+          throw e
         } catch (e: Exception) {
           // Failure to claim referral reward should not break the order placement itself
+          android.util.Log.w("CafeRepository", "Referral claim activation failed for uid=$uid", e)
         }
       }
 
@@ -1128,6 +1150,10 @@ class CafeRepository(
             "referralRewardType" to defaultConfig.referralRewardType,
             "referralDiscountPercent" to defaultConfig.referralDiscountPercent,
             "currencyLabel" to defaultConfig.currencyLabel,
+            "statusNoticeVisible" to defaultConfig.statusNoticeVisible,
+            "workingHoursVisible" to defaultConfig.workingHoursVisible,
+            "workingHoursText" to defaultConfig.workingHoursText,
+            "closedStatusMessage" to defaultConfig.closedStatusMessage,
             "wheelPrizes" to defaultConfig.wheelPrizes.map { it.toMap() },
             "updatedAt" to FieldValue.serverTimestamp(),
           )
@@ -1495,6 +1521,7 @@ class CafeRepository(
       if (existingUserId.isNullOrBlank()) {
         val userRef = db.collection("Users").document()
         val newUid = userRef.id
+        val generatedCode = ReferralLogic.generateCodeForUid(newUid)
         path = userRef.path
         val payload =
           mapOf(
@@ -1512,13 +1539,31 @@ class CafeRepository(
             "completedOrders" to (cleanCompletedOrders ?: 0L),
             "recentOrderIds" to emptyList<String>(),
             "activeDiscountPercent" to cleanDiscount,
+            "referralDiscountPercent" to 0L,
             "freeDrinkCredits" to cleanCredits,
             "spinCount" to 0L,
             "lastFreeDrinkSpinCount" to 0L,
+            "referralCode" to generatedCode,
+            "referredByCode" to "",
+            "referredByUserId" to "",
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp(),
           )
         userRef.set(payload).await()
+
+        if (generatedCode.isNotBlank()) {
+          val codeRef = db.collection("ReferralCodes").document(generatedCode)
+          path = codeRef.path
+          runCatching {
+            codeRef.set(
+              mapOf(
+                "code" to generatedCode,
+                "ownerUserId" to newUid,
+                "createdAt" to FieldValue.serverTimestamp(),
+              )
+            ).await()
+          }
+        }
 
         val couponRef = db.collection("LoyaltyCoupons").document(newUid)
         path = couponRef.path
@@ -1815,7 +1860,7 @@ class CafeRepository(
     val path = "CafeConfig/main"
     return try {
       requireUserId()
-      val cleanName = config.cafeName.trim().ifBlank { "روست أند أوردر" }.take(60)
+      val cleanName = config.cafeName.trim().ifBlank { "majd caffe" }.take(60)
       val cleanHighlights =
         config.startHighlights.map { it.trim().take(200) }.filter { it.isNotBlank() }.take(10)
       val cleanFields =
@@ -1915,6 +1960,10 @@ class CafeRepository(
           "referralRewardType" to cleanReferralType,
           "referralDiscountPercent" to cleanReferralPct,
           "currencyLabel" to config.currencyLabel.trim().ifBlank { "ل.س" }.take(12),
+          "statusNoticeVisible" to config.statusNoticeVisible,
+          "workingHoursVisible" to config.workingHoursVisible,
+          "workingHoursText" to config.workingHoursText.trim().take(120),
+          "closedStatusMessage" to config.closedStatusMessage.trim().take(160),
           "wheelPrizes" to config.wheelPrizes.ifEmpty { CafeConfig.defaultWheelPrizes() }.take(12).map { it.toMap() },
           "updatedAt" to FieldValue.serverTimestamp(),
         )

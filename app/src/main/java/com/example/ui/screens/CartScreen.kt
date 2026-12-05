@@ -70,6 +70,7 @@ import com.example.data.LoyaltyCoupon
 import com.example.data.PopularDrinkLogic
 import com.example.data.UserProfile
 import com.example.ui.CartViewModel
+import com.example.ui.components.CafeClosedStatusBanner
 import com.example.ui.components.CafeImage
 import com.example.ui.components.DrinkCustomizationSheet
 
@@ -155,6 +156,7 @@ fun CartOrderContent(
     redeemLoyaltyDrink: Boolean,
     redeemWheelFreeDrink: Boolean,
     applyWheelDiscount: Boolean,
+    applyReferralDiscount: Boolean,
   ) -> Unit,
   popularItemIds: Set<String> = emptySet(),
   bottomSpacing: Dp = 18.dp,
@@ -177,11 +179,15 @@ fun CartOrderContent(
     }
 
   val effectiveDiscountPercent = CafeFormatters.effectiveDiscountPercent(userProfile)
+  val effectiveReferralPercent = CafeFormatters.effectiveReferralDiscountPercent(userProfile)
   val remainingDiscountMs = CafeFormatters.remainingDiscountExpiryMs(userProfile)
   val isDiscountExpired = CafeFormatters.isDiscountExpired(userProfile)
 
   var applyWheelDiscount by remember(effectiveDiscountPercent) {
     mutableStateOf(effectiveDiscountPercent > 0L)
+  }
+  var applyReferralDiscount by remember(effectiveReferralPercent) {
+    mutableStateOf(effectiveReferralPercent > 0L)
   }
 
   val hasLoyaltyFree = (loyaltyCoupon?.freeDrinksAvailable ?: 0L) > 0L
@@ -198,6 +204,7 @@ fun CartOrderContent(
       redeemLoyalty,
       redeemWheelFree,
       applyWheelDiscount,
+      applyReferralDiscount,
       popularItemIds,
     ) {
       CartViewModel.calculatePricing(
@@ -208,6 +215,7 @@ fun CartOrderContent(
         redeemWheelFreeDrink = redeemWheelFree,
         applyWheelDiscount = applyWheelDiscount,
         popularItemIds = popularItemIds,
+        applyReferralDiscount = applyReferralDiscount,
       )
     }
 
@@ -505,6 +513,31 @@ fun CartOrderContent(
       )
     }
 
+    if (effectiveReferralPercent > 0L && !redeemLoyalty && !redeemWheelFree) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+          Text(
+            text = "تطبيق حسم كود الدعوة ($effectiveReferralPercent%)",
+            style = MaterialTheme.typography.bodyLarge,
+          )
+          Text(
+            text = "مكافأة إحالة دائمة — مستقل عن حسم الدولاب",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary,
+          )
+        }
+        Switch(
+          checked = applyReferralDiscount,
+          onCheckedChange = { applyReferralDiscount = it },
+          modifier = Modifier.testTag("apply_referral_discount_switch"),
+        )
+      }
+    }
+
     // Order Subtotal & Total Breakdown Card
     Card(
       shape = RoundedCornerShape(16.dp),
@@ -574,6 +607,15 @@ fun CartOrderContent(
         shopName.isNotBlank() &&
         floor.isNotBlank()
 
+    if (!cafeConfig.open && cafeConfig.statusNoticeVisible) {
+      CafeClosedStatusBanner(
+        closedMessage = cafeConfig.closedStatusMessage,
+        workingHoursText = cafeConfig.workingHoursText,
+        showWorkingHours = cafeConfig.workingHoursVisible,
+        modifier = Modifier.testTag("cart_closed_notice_card"),
+      )
+    }
+
     Button(
       onClick = {
         onConfirmOrder(
@@ -586,6 +628,7 @@ fun CartOrderContent(
           redeemLoyalty,
           redeemWheelFree,
           applyWheelDiscount,
+          applyReferralDiscount,
         )
       },
       enabled = !isConfirming && cafeConfig.open && fieldsValid,
@@ -610,7 +653,12 @@ fun CartOrderContent(
         )
         Spacer(Modifier.width(8.dp))
         Text(
-          text = if (cafeConfig.open) "تأكيد الطلب" else "المقهى مغلق حالياً",
+          text =
+            when {
+              cafeConfig.open -> "تأكيد الطلب"
+              cafeConfig.statusNoticeVisible -> "المقهى مغلق حالياً"
+              else -> "استقبال الطلبات متوقف حالياً"
+            },
           style = MaterialTheme.typography.titleMedium,
         )
       }
@@ -624,6 +672,7 @@ fun CartOrderContent(
       menuCategories = cafeConfig.menuCategories,
       currencyLabel = cafeConfig.currencyLabel,
       cafeOpen = cafeConfig.open,
+      statusNoticeVisible = cafeConfig.statusNoticeVisible,
       initialQuantity = activeCustomizingEntry.quantity,
       initialSummary = activeCustomizingEntry.customizationSummary,
       confirmActionLabel = "حفظ التخصيص",

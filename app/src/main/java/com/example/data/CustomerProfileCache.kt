@@ -146,18 +146,23 @@ class CustomerProfileCache(context: Context) {
     customFieldValues: Map<String, String> = emptyMap(),
     avatarImageUrl: String = "",
   ): CachedCustomerRegistration? {
+    val cleanUid = userId.trim()
+    val existing = getForUid(cleanUid)
     val existingAvatar =
       if (avatarImageUrl.isNotBlank()) avatarImageUrl
-      else getForUid(userId.trim())?.avatarImageUrl.orEmpty()
+      else existing?.avatarImageUrl.orEmpty()
     val entry =
       CachedCustomerRegistration(
-        userId = userId.trim(),
+        userId = cleanUid,
         fullName = fullName.trim(),
         phone = phone.trim(),
         shopName = shopName.trim(),
         floor = floor.trim(),
         customFieldValues = customFieldValues,
         avatarImageUrl = existingAvatar,
+        referralCode = existing?.referralCode.orEmpty(),
+        referredByCode = existing?.referredByCode.orEmpty(),
+        referredByUserId = existing?.referredByUserId.orEmpty(),
       )
     if (!entry.isComplete() || entry.userId.isBlank()) return null
     val json = entry.toJsonString()
@@ -171,6 +176,7 @@ class CustomerProfileCache(context: Context) {
   fun save(profile: UserProfile): CachedCustomerRegistration? {
     val uid = profile.userId.ifBlank { profile.id }
     val cleanUid = uid.trim()
+    val existing = getForUid(cleanUid)
     val entry =
       CachedCustomerRegistration(
         userId = cleanUid,
@@ -179,10 +185,10 @@ class CustomerProfileCache(context: Context) {
         shopName = profile.shopName.trim(),
         floor = profile.floor.trim(),
         customFieldValues = profile.customFieldValues,
-        avatarImageUrl = profile.avatarImageUrl,
-        referralCode = profile.referralCode,
-        referredByCode = profile.referredByCode,
-        referredByUserId = profile.referredByUserId,
+        avatarImageUrl = profile.avatarImageUrl.ifBlank { existing?.avatarImageUrl.orEmpty() },
+        referralCode = profile.referralCode.ifBlank { existing?.referralCode.orEmpty() },
+        referredByCode = profile.referredByCode.ifBlank { existing?.referredByCode.orEmpty() },
+        referredByUserId = profile.referredByUserId.ifBlank { existing?.referredByUserId.orEmpty() },
       )
     if (!entry.isComplete() || entry.userId.isBlank()) return null
     val json = entry.toJsonString()
@@ -191,6 +197,25 @@ class CustomerProfileCache(context: Context) {
       .putString(KEY_LAST_SAVED, json)
       .apply()
     return entry
+  }
+
+  fun markReferredBy(
+    userId: String,
+    referralCodeUsed: String,
+    referrerUserId: String,
+  ): CachedCustomerRegistration? {
+    val existing = getForUid(userId.trim()) ?: return null
+    val updated =
+      existing.copy(
+        referredByCode = referralCodeUsed.trim(),
+        referredByUserId = referrerUserId.trim(),
+      )
+    val json = updated.toJsonString()
+    prefs.edit()
+      .putString(keyForUid(updated.userId), json)
+      .putString(KEY_LAST_SAVED, json)
+      .apply()
+    return updated
   }
 
   fun updateAvatar(userId: String, avatarImageUrl: String): CachedCustomerRegistration? {

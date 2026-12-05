@@ -32,8 +32,10 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -80,6 +82,7 @@ import com.example.data.ReferralRewardType
 import com.example.data.StartCustomField
 import com.example.data.UiState
 import com.example.data.WheelPrize
+import com.example.ui.components.CafeClosedStatusBanner
 import com.example.ui.components.EditableImagePickerRow
 import com.example.ui.components.ImagePickerEncoder
 import com.example.ui.theme.AccentColorSwatches
@@ -108,6 +111,10 @@ fun AdminCustomizeTab(
   var showCategoryManager by remember { mutableStateOf(false) }
   var cafeName by remember(cafeConfig.cafeName) { mutableStateOf(cafeConfig.cafeName) }
   var currency by remember(cafeConfig.currencyLabel) { mutableStateOf(cafeConfig.currencyLabel) }
+  var statusNoticeVisible by remember(cafeConfig.statusNoticeVisible) { mutableStateOf(cafeConfig.statusNoticeVisible) }
+  var workingHoursVisible by remember(cafeConfig.workingHoursVisible) { mutableStateOf(cafeConfig.workingHoursVisible) }
+  var workingHoursText by remember(cafeConfig.workingHoursText) { mutableStateOf(cafeConfig.workingHoursText) }
+  var closedStatusMessage by remember(cafeConfig.closedStatusMessage) { mutableStateOf(cafeConfig.closedStatusMessage) }
   var primaryHex by remember(cafeConfig.primaryColorHex) { mutableStateOf(cafeConfig.primaryColorHex) }
   var accentHex by remember(cafeConfig.accentColorHex) { mutableStateOf(cafeConfig.accentColorHex) }
   var backgroundHex by remember(cafeConfig.backgroundColorHex) { mutableStateOf(cafeConfig.backgroundColorHex) }
@@ -150,6 +157,10 @@ fun AdminCustomizeTab(
     return cafeConfig.copy(
       cafeName = cafeName,
       currencyLabel = currency,
+      statusNoticeVisible = statusNoticeVisible,
+      workingHoursVisible = workingHoursVisible,
+      workingHoursText = workingHoursText.trim().take(120),
+      closedStatusMessage = closedStatusMessage.trim().take(160),
       primaryColorHex = safePrimaryHex,
       accentColorHex = safeAccentHex,
       backgroundColorHex = safeBackgroundHex,
@@ -183,6 +194,10 @@ fun AdminCustomizeTab(
     derivedStateOf {
       cafeName != cafeConfig.cafeName ||
         currency != cafeConfig.currencyLabel ||
+        statusNoticeVisible != cafeConfig.statusNoticeVisible ||
+        workingHoursVisible != cafeConfig.workingHoursVisible ||
+        workingHoursText != cafeConfig.workingHoursText ||
+        closedStatusMessage != cafeConfig.closedStatusMessage ||
         !primaryHex.equals(cafeConfig.primaryColorHex, ignoreCase = true) ||
         !accentHex.equals(cafeConfig.accentColorHex, ignoreCase = true) ||
         !backgroundHex.equals(cafeConfig.backgroundColorHex, ignoreCase = true) ||
@@ -441,7 +456,7 @@ fun AdminCustomizeTab(
                   color = if (previewBg.luminance() > 0.42f) previewPrimary else Color.White,
                 )
                 Text(
-                  text = cafeName.ifBlank { "روست أند أوردر" },
+                  text = cafeName.ifBlank { "majd caffe" },
                   style = MaterialTheme.typography.bodySmall,
                   color = if (previewBg.luminance() > 0.42f) previewAccent else Color.White.copy(alpha = 0.85f),
                 )
@@ -506,6 +521,138 @@ fun AdminCustomizeTab(
             modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("save_cafe_customization_button"),
           ) {
             Text("تطبيق الألوان والإعدادات فوراً")
+          }
+        }
+      }
+    }
+
+    // 1a. Closed Notice & Customizable Working Hours Card
+    item(key = "admin_working_hours_settings") {
+      Card(
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier.fillMaxWidth().testTag("admin_working_hours_card"),
+      ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Icon(Icons.Filled.Schedule, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            Text("عبارة الإغلاق وأوقات الدوام", style = MaterialTheme.typography.titleLarge)
+          }
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+              Text("إظهار شارة وعبارة «مغلق حالياً / مفتوح الآن»", style = MaterialTheme.typography.bodyLarge)
+              Text(
+                text = "عطّل هذا الخيار لإخفاء عبارة الإغلاق وشارة الحالة عن الزبائن.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            Switch(
+              checked = statusNoticeVisible,
+              onCheckedChange = { statusNoticeVisible = it },
+              modifier = Modifier.testTag("admin_status_notice_visible_switch"),
+            )
+          }
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+              Text("إظهار أوقات الدوام", style = MaterialTheme.typography.bodyLarge)
+              Text(
+                text = "تظهر أوقات الدوام ضمن تنبيه الإغلاق وأعلى القائمة.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            Switch(
+              checked = workingHoursVisible,
+              onCheckedChange = { workingHoursVisible = it },
+              modifier = Modifier.testTag("admin_working_hours_visible_switch"),
+            )
+          }
+
+          OutlinedTextField(
+            value = workingHoursText,
+            onValueChange = { workingHoursText = it.take(120) },
+            label = { Text("أوقات الدوام المخصصة") },
+            placeholder = { Text("مثال: يومياً من 8:00 صباحاً حتى 10:00 مساءً") },
+            supportingText = { Text("${workingHoursText.length}/120") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("admin_working_hours_input"),
+          )
+
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            listOf(
+              "يومياً من 8:00 صباحاً حتى 10:00 مساءً",
+              "يومياً من 9:00 صباحاً حتى 11:00 مساءً",
+              "السبت - الخميس: 8:00 ص - 9:00 م",
+            ).forEachIndexed { idx, preset ->
+              AssistChip(
+                onClick = { workingHoursText = preset },
+                label = { Text(preset) },
+                modifier = Modifier.testTag("working_hours_preset_$idx"),
+              )
+            }
+          }
+
+          OutlinedTextField(
+            value = closedStatusMessage,
+            onValueChange = { closedStatusMessage = it.take(160) },
+            label = { Text("عبارة التوضيح عند الإغلاق") },
+            placeholder = { Text("مثال: المقهى مغلق حالياً ولا يستقبل طلبات عن بُعد") },
+            supportingText = { Text("${closedStatusMessage.length}/160") },
+            minLines = 2,
+            maxLines = 3,
+            modifier = Modifier.fillMaxWidth().testTag("admin_closed_message_input"),
+          )
+
+          if (statusNoticeVisible) {
+            Text(
+              text = "معاينة شكل عبارة الإغلاق للزبائن:",
+              style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+              color = MaterialTheme.colorScheme.primary,
+            )
+            CafeClosedStatusBanner(
+              closedMessage = closedStatusMessage,
+              workingHoursText = workingHoursText,
+              showWorkingHours = workingHoursVisible,
+              modifier = Modifier.testTag("admin_closed_notice_preview"),
+            )
+          } else {
+            Surface(
+              shape = RoundedCornerShape(12.dp),
+              color = MaterialTheme.colorScheme.surfaceVariant,
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Text(
+                text = "عبارة «مغلق حالياً» وأوقات الدوام مخفية حالياً عن شاشات الزبائن.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(12.dp),
+              )
+            }
+          }
+
+          Button(
+            onClick = { onUpdateCafeConfig(buildUpdatedConfig()) },
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("save_working_hours_button"),
+          ) {
+            Text("حفظ حالة الإغلاق وأوقات الدوام")
           }
         }
       }

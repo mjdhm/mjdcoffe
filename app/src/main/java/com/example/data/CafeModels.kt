@@ -164,6 +164,7 @@ data class UserProfile(
   val lastFreeDrinkSpinCount: Long = 0L,
   @ServerTimestamp val discountGrantedAt: Timestamp? = null,
   val activeDiscountPercent: Long = 0L,
+  val referralDiscountPercent: Long = 0L,
   val freeDrinkCredits: Long = 0L,
   val referralCode: String = "",
   val referredByCode: String = "",
@@ -209,8 +210,20 @@ object ReferralLogic {
     return "RO-$suffix"
   }
 
-  fun normalizeCode(raw: String): String =
-    raw.trim().uppercase(Locale.US).replace(Regex("\\s+"), "")
+  fun normalizeCode(raw: String): String {
+    val mapped =
+      buildString(raw.length) {
+        for (ch in raw.trim()) {
+          when (ch) {
+            in '٠'..'٩' -> append(('0'.code + (ch.code - '٠'.code)).toChar())
+            in '۰'..'۹' -> append(('0'.code + (ch.code - '۰'.code)).toChar())
+            '–', '—', '−', '‐', '‑', '‒' -> append('-')
+            else -> append(ch)
+          }
+        }
+      }
+    return mapped.uppercase(Locale.US).replace(Regex("\\s+"), "")
+  }
 
   fun isValidCodeFormat(raw: String): Boolean {
     val normalized = normalizeCode(raw)
@@ -467,7 +480,7 @@ object PopularDrinkLogic {
 @IgnoreExtraProperties
 data class CafeConfig(
   @DocumentId val id: String = "",
-  val cafeName: String = "روست أند أوردر",
+  val cafeName: String = "majd caffe",
   val open: Boolean = true,
   val couponFeatureEnabled: Boolean = true,
   val wheelFeatureEnabled: Boolean = true,
@@ -481,7 +494,7 @@ data class CafeConfig(
   val promoAds: List<PromoBannerAd> = defaultPromoAds(),
   val menuCategories: List<MenuCategory> = defaultMenuCategories(),
   val startBadgeText: String = "قهوة مختصة وتوصيل سريع",
-  val startTitle: String = "روست أند أوردر",
+  val startTitle: String = "majd caffe",
   val startSubtitle: String =
     "اطلب مشروباتك بالليرة السورية الجديدة، تابع وقت وحالة طلبك، ولف الدولاب كل 24 ساعة.",
   val startCardTitle: String = "تسجيل الدخول بحساب Google",
@@ -491,12 +504,16 @@ data class CafeConfig(
   val startCustomFields: List<StartCustomField> = emptyList(),
   val aboutTitle: String = "حول التطبيق والحقوق",
   val aboutBody: String =
-    "مقهى روست أند أوردر للقهوة المختصة — خدمة طلب وتوصيل سريعة للمحلات والمكاتب داخل المبنى.",
-  val copyrightText: String = "© 2026 Roast & Order. جميع الحقوق محفوظة.",
+    "مقهى majd caffe للقهوة المختصة — خدمة طلب وتوصيل سريعة للمحلات والمكاتب داخل المبنى.",
+  val copyrightText: String = "© 2026 majd caffe. جميع الحقوق محفوظة.",
   val referralEnabled: Boolean = true,
   val referralRewardType: String = ReferralRewardType.DISCOUNT.name,
   val referralDiscountPercent: Long = 15L,
   val currencyLabel: String = "ل.س",
+  val statusNoticeVisible: Boolean = true,
+  val workingHoursVisible: Boolean = true,
+  val workingHoursText: String = "يومياً من 8:00 صباحاً حتى 10:00 مساءً",
+  val closedStatusMessage: String = "المقهى مغلق حالياً ولا يستقبل طلبات عن بُعد في الوقت الحالي.",
   val wheelPrizes: List<WheelPrize> = defaultWheelPrizes(),
   @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
@@ -705,6 +722,9 @@ object CafeFormatters {
     return remainingDiscountExpiryMs(userProfile, nowMs) == 0L
   }
 
+  fun effectiveReferralDiscountPercent(userProfile: UserProfile?): Long =
+    userProfile?.referralDiscountPercent?.coerceIn(0L, 100L) ?: 0L
+
   fun formatRemainingDurationAr(ms: Long): String {
     if (ms <= 0L) return "الآن"
     val totalMinutes = ((ms + 59_999L) / 60_000L).coerceAtLeast(1L)
@@ -771,6 +791,7 @@ object AdminCustomerResetLogic {
       map["completedOrders"] = 0L
       map["recentOrderIds"] = emptyList<String>()
       map["activeDiscountPercent"] = 0L
+      map["referralDiscountPercent"] = 0L
       map["freeDrinkCredits"] = 0L
       map["spinCount"] = 0L
       map["lastFreeDrinkSpinCount"] = 0L

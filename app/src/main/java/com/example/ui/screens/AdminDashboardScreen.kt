@@ -1,10 +1,5 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -43,6 +38,7 @@ import androidx.compose.material.icons.filled.MarkChatRead
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -51,6 +47,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -67,6 +64,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -178,13 +176,10 @@ fun AdminDashboardScreen(
       }
     }
 
-    AnimatedContent(
-      targetState = safeSelectedTab,
-      transitionSpec = { fadeIn(tween(120)) togetherWith fadeOut(tween(90)) },
-      label = "admin_tab_transition",
-      modifier = Modifier.fillMaxSize(),
-    ) { targetTab ->
-      when (targetTab) {
+    val tabStateHolder = rememberSaveableStateHolder()
+    Box(modifier = Modifier.fillMaxSize()) {
+      tabStateHolder.SaveableStateProvider(key = safeSelectedTab) {
+        when (safeSelectedTab) {
         0 ->
           AdminOrdersTab(
             cafeConfig = cafeConfig,
@@ -193,10 +188,11 @@ fun AdminDashboardScreen(
             focusedOrderQuery = focusedOrderQuery,
             onClearFocusedOrderQuery = onClearFocusedOrderQuery,
             onUpdateStatus = onUpdateOrderStatus,
-            onToggleOpen = { isOpen -> onUpdateCafeConfig(cafeConfig.copy(open = isOpen)) },
+            onUpdateCafeConfig = onUpdateCafeConfig,
             onMarkNotificationRead = onMarkNotificationRead,
             onOpenNotifications = onOpenNotifications,
             onOpenMessagesTab = { onSelectTab(3) },
+            onOpenCustomizeTab = { onSelectTab(5) },
           )
         1 ->
           AdminAnalyticsTab(
@@ -244,6 +240,7 @@ fun AdminDashboardScreen(
             onAddAdminEmail = onAddAdminEmail,
             onRemoveAdminEmail = onRemoveAdminEmail,
           )
+        }
       }
     }
   }
@@ -258,10 +255,11 @@ private fun AdminOrdersTab(
   focusedOrderQuery: String,
   onClearFocusedOrderQuery: () -> Unit,
   onUpdateStatus: (CafeOrder, OrderStatus, String, PaymentStatus?) -> Unit,
-  onToggleOpen: (Boolean) -> Unit,
+  onUpdateCafeConfig: (CafeConfig) -> Unit,
   onMarkNotificationRead: (String) -> Unit,
   onOpenNotifications: () -> Unit,
   onOpenMessagesTab: () -> Unit,
+  onOpenCustomizeTab: () -> Unit,
 ) {
   val context = LocalContext.current
   val lifecycleOwner = LocalLifecycleOwner.current
@@ -323,24 +321,93 @@ private fun AdminOrdersTab(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         modifier = Modifier.fillMaxWidth(),
       ) {
-        Row(
+        Column(
           modifier = Modifier.padding(16.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-          Column(Modifier.weight(1f).padding(end = 12.dp)) {
-            Text("حالة المقهى", style = MaterialTheme.typography.titleMedium)
-            Text(
-              text = if (cafeConfig.open) "يستقبل الطلبات عن بُعد" else "مغلق للطلبات الجديدة",
-              style = MaterialTheme.typography.bodyMedium,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+              Text("حالة المقهى", style = MaterialTheme.typography.titleMedium)
+              Text(
+                text = if (cafeConfig.open) "مفتوح — يستقبل الطلبات عن بُعد" else "مغلق حالياً للطلبات الجديدة",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            Switch(
+              checked = cafeConfig.open,
+              onCheckedChange = { isOpen -> onUpdateCafeConfig(cafeConfig.copy(open = isOpen)) },
+              modifier = Modifier.testTag("admin_open_switch"),
             )
           }
-          Switch(
-            checked = cafeConfig.open,
-            onCheckedChange = onToggleOpen,
-            modifier = Modifier.testTag("admin_open_switch"),
-          )
+
+          HorizontalDivider()
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+              Text(
+                text = "إظهار عبارة الحالة وأوقات الدوام",
+                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+              )
+              Text(
+                text =
+                  if (cafeConfig.statusNoticeVisible) "عبارة «مفتوح / مغلق حالياً» ظاهرة للزبائن"
+                  else "عبارة الحالة مخفية حالياً عن شاشات الزبائن",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            Switch(
+              checked = cafeConfig.statusNoticeVisible,
+              onCheckedChange = { visible ->
+                onUpdateCafeConfig(cafeConfig.copy(statusNoticeVisible = visible))
+              },
+              modifier = Modifier.testTag("admin_orders_status_notice_switch"),
+            )
+          }
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+              modifier = Modifier.weight(1f).padding(end = 8.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.Schedule,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp),
+              )
+              Text(
+                text =
+                  if (cafeConfig.workingHoursVisible && cafeConfig.workingHoursText.isNotBlank()) {
+                    "الدوام: ${cafeConfig.workingHoursText}"
+                  } else {
+                    "أوقات الدوام مخفية حالياً"
+                  },
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            TextButton(
+              onClick = onOpenCustomizeTab,
+              modifier = Modifier.minimumInteractiveComponentSize().testTag("admin_edit_hours_shortcut"),
+            ) {
+              Text("تخصيص الدوام")
+            }
+          }
         }
       }
     }

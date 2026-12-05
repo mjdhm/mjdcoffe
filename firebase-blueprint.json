@@ -85,6 +85,10 @@
           "type": "integer",
           "description": "Pending discount percentage reward from Spin the Wheel."
         },
+        "referralDiscountPercent": {
+          "type": "integer",
+          "description": "Pending discount percentage reward earned from referrals, independent of Spin the Wheel discounts."
+        },
         "freeDrinkCredits": {
           "type": "integer",
           "description": "Free drink credits won from Spin the Wheel or referrals."
@@ -407,6 +411,22 @@
         "currencyLabel": {
           "type": "string",
           "description": "Currency symbol or code shown beside prices."
+        },
+        "statusNoticeVisible": {
+          "type": "boolean",
+          "description": "Admin toggle to show or hide the open/closed badge and closed notice banner on customer screens."
+        },
+        "workingHoursVisible": {
+          "type": "boolean",
+          "description": "Admin toggle to show or hide customizable working hours on customer screens."
+        },
+        "workingHoursText": {
+          "type": "string",
+          "description": "Customizable cafe working hours displayed to customers."
+        },
+        "closedStatusMessage": {
+          "type": "string",
+          "description": "Customizable message displayed when the cafe is currently closed."
         },
         "wheelPrizes": {
           "type": "array",

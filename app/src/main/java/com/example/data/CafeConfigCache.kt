@@ -44,6 +44,10 @@ class CafeConfigCache(context: Context) {
         "referralRewardType" to config.referralRewardType,
         "referralDiscountPercent" to config.referralDiscountPercent,
         "currencyLabel" to config.currencyLabel,
+        "statusNoticeVisible" to config.statusNoticeVisible,
+        "workingHoursVisible" to config.workingHoursVisible,
+        "workingHoursText" to config.workingHoursText,
+        "closedStatusMessage" to config.closedStatusMessage,
         "startHighlights" to config.startHighlights,
         "startCustomFields" to config.startCustomFields.map { field ->
           linkedMapOf<String, Any?>(
@@ -170,6 +174,10 @@ class CafeConfigCache(context: Context) {
         referralRewardType = str("referralRewardType", defaults.referralRewardType),
         referralDiscountPercent = ((json["referralDiscountPercent"] as? Number)?.toLong() ?: defaults.referralDiscountPercent).coerceIn(1L, 50L),
         currencyLabel = str("currencyLabel", defaults.currencyLabel),
+        statusNoticeVisible = bool("statusNoticeVisible", defaults.statusNoticeVisible),
+        workingHoursVisible = bool("workingHoursVisible", defaults.workingHoursVisible),
+        workingHoursText = str("workingHoursText", defaults.workingHoursText),
+        closedStatusMessage = str("closedStatusMessage", defaults.closedStatusMessage),
         promoAds = if (hasPromoAdsKey) promoAds else defaults.promoAds,
         menuCategories = if (hasMenuCategoriesKey) menuCategories else defaults.menuCategories,
       )

@@ -188,6 +188,7 @@ class CartViewModel(
     redeemWheelFreeDrink: Boolean,
     applyWheelDiscount: Boolean,
     popularItemIds: Set<String> = emptySet(),
+    applyReferralDiscount: Boolean = true,
     onSuccess: (orderId: String) -> Unit = {},
   ) {
     if (_isConfirming.value) return
@@ -240,6 +241,7 @@ class CartViewModel(
           redeemWheelFreeDrink = redeemWheelFreeDrink,
           applyWheelDiscount = applyWheelDiscount,
           popularItemIds = popularItemIds,
+          applyReferralDiscount = applyReferralDiscount,
         )
       _isConfirming.value = false
       result.fold(
@@ -315,6 +317,7 @@ class CartViewModel(
       applyWheelDiscount: Boolean,
       popularItemIds: Set<String> = emptySet(),
       nowMs: Long = System.currentTimeMillis(),
+      applyReferralDiscount: Boolean = true,
     ): OrderPricingSummary {
       val subtotal = calculateSubtotal(entries)
       if (entries.isEmpty()) return OrderPricingSummary()
@@ -339,10 +342,22 @@ class CartViewModel(
           else -> 0.0
         }
 
-      val discountPercent = CafeFormatters.effectiveDiscountPercent(userProfile, nowMs)
+      val wheelDiscountPercent =
+        if (!usingFreeDrink && applyWheelDiscount) {
+          CafeFormatters.effectiveDiscountPercent(userProfile, nowMs)
+        } else {
+          0L
+        }
+      val referralDiscountPercent =
+        if (!usingFreeDrink && applyReferralDiscount) {
+          CafeFormatters.effectiveReferralDiscountPercent(userProfile)
+        } else {
+          0L
+        }
+      val combinedDiscountPercent = (wheelDiscountPercent + referralDiscountPercent).coerceIn(0L, 100L)
       val percentDiscount =
-        if (!usingFreeDrink && applyWheelDiscount && discountPercent > 0L) {
-          subtotal * (discountPercent.toDouble() / 100.0)
+        if (combinedDiscountPercent > 0L) {
+          subtotal * (combinedDiscountPercent.toDouble() / 100.0)
         } else {
           0.0
         }

@@ -92,8 +92,10 @@ import com.example.data.PromoLinkType
 import com.example.data.QuickDrinkRecommendation
 import com.example.data.UiState
 import com.example.data.UserProfile
+import com.example.ui.components.CafeClosedStatusBanner
 import com.example.ui.components.CafeImage
 import com.example.ui.components.CafeStatusPill
+import com.example.ui.components.CafeWorkingHoursPill
 import com.example.ui.components.RealTimeOrderTrackingSection
 
 private const val ALL_CATEGORY_LABEL = "الكل"
@@ -130,9 +132,12 @@ fun CustomerMenuScreen(
       cart.groupBy { it.menuItem.id }.mapValues { (_, entries) -> entries.sumOf { it.quantity } }
     }
   val hasActiveRewards =
-    CafeFormatters.effectiveDiscountPercent(userProfile) > 0L ||
-      (loyaltyCoupon?.freeDrinksAvailable ?: 0L) > 0L ||
-      (userProfile?.freeDrinkCredits ?: 0L) > 0L
+    remember(userProfile, loyaltyCoupon) {
+      CafeFormatters.effectiveDiscountPercent(userProfile) > 0L ||
+        CafeFormatters.effectiveReferralDiscountPercent(userProfile) > 0L ||
+        (loyaltyCoupon?.freeDrinksAvailable ?: 0L) > 0L ||
+        (userProfile?.freeDrinkCredits ?: 0L) > 0L
+    }
 
   BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
     val gridColumns = remember(maxWidth) {
@@ -221,7 +226,16 @@ fun CustomerMenuScreen(
           ),
           verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-          item(key = "menu_hero_banner") {
+          item(key = "menu_hero_banner", contentType = "hero_banner") {
+            val heroGradient =
+              remember {
+                Brush.verticalGradient(
+                  listOf(
+                    Color.Black.copy(alpha = 0.18f),
+                    Color.Black.copy(alpha = 0.78f),
+                  )
+                )
+              }
             Box(
               modifier =
                 Modifier.fillMaxWidth()
@@ -237,43 +251,67 @@ fun CustomerMenuScreen(
               Box(
                 modifier =
                   Modifier.matchParentSize()
-                    .background(
-                      Brush.verticalGradient(
-                        listOf(
-                          Color.Black.copy(alpha = 0.18f),
-                          Color.Black.copy(alpha = 0.78f),
-                        )
-                      )
-                    )
+                    .background(heroGradient)
               )
               Column(
                 modifier = Modifier.align(Alignment.BottomStart).padding(18.dp),
               ) {
-                CafeStatusPill(isOpen = cafeConfig.open)
-                Spacer(Modifier.height(8.dp))
+                if (cafeConfig.statusNoticeVisible) {
+                  CafeStatusPill(
+                    isOpen = cafeConfig.open,
+                    modifier = Modifier.testTag("menu_cafe_status_pill"),
+                  )
+                  Spacer(Modifier.height(8.dp))
+                }
                 Text(
                   text = cafeConfig.cafeName,
                   style = MaterialTheme.typography.headlineMedium,
                   color = Color.White,
                 )
-                if (!cafeConfig.open) {
+                if (!cafeConfig.open && cafeConfig.statusNoticeVisible) {
                   Text(
-                    text = "تصفح القائمة فقط — يُستأنف استقبال الطلبات عند الافتتاح.",
+                    text = cafeConfig.closedStatusMessage.ifBlank {
+                      "تصفح القائمة فقط — يُستأنف استقبال الطلبات عند الافتتاح."
+                    },
                     style = MaterialTheme.typography.labelLarge,
-                    color = Color.White.copy(alpha = 0.9f),
+                    color = Color.White.copy(alpha = 0.94f),
                   )
-                } else if (hasActiveRewards) {
-                  Text(
-                    text = "لديك مكافأة أو حسم فعّال جاهز للتطبيق على طلبك التالي!",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = Color.White.copy(alpha = 0.95f),
-                  )
+                } else if (cafeConfig.open) {
+                  if (cafeConfig.statusNoticeVisible &&
+                    cafeConfig.workingHoursVisible &&
+                    cafeConfig.workingHoursText.isNotBlank()
+                  ) {
+                    Spacer(Modifier.height(6.dp))
+                    CafeWorkingHoursPill(
+                      workingHoursText = cafeConfig.workingHoursText,
+                      modifier = Modifier.testTag("menu_working_hours_pill"),
+                    )
+                  }
+                  if (hasActiveRewards) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                      text = "لديك مكافأة أو حسم فعّال جاهز للتطبيق على طلبك التالي!",
+                      style = MaterialTheme.typography.labelLarge,
+                      color = Color.White.copy(alpha = 0.95f),
+                    )
+                  }
                 }
               }
             }
           }
 
-          item(key = "live_order_tracker") {
+          if (!cafeConfig.open && cafeConfig.statusNoticeVisible) {
+            item(key = "closed_status_banner", contentType = "closed_notice") {
+              CafeClosedStatusBanner(
+                closedMessage = cafeConfig.closedStatusMessage,
+                workingHoursText = cafeConfig.workingHoursText,
+                showWorkingHours = cafeConfig.workingHoursVisible,
+                modifier = Modifier.testTag("customer_closed_notice_card"),
+              )
+            }
+          }
+
+          item(key = "live_order_tracker", contentType = "order_tracker") {
             RealTimeOrderTrackingSection(
               activeOrderState = activeOrderState,
               currencyLabel = cafeConfig.currencyLabel,
@@ -283,7 +321,7 @@ fun CustomerMenuScreen(
           }
 
           if (activePromoAds.isNotEmpty() && searchQuery.isBlank()) {
-            item(key = "wide_promo_ads_banner") {
+            item(key = "wide_promo_ads_banner", contentType = "promo_ads") {
               WidePromoAdsSection(
                 ads = activePromoAds,
                 onPromoAdClick = onPromoAdClick,
@@ -292,7 +330,7 @@ fun CustomerMenuScreen(
           }
 
           if (recommended.isNotEmpty() && searchQuery.isBlank()) {
-            item(key = "recommended_drinks_strip") {
+            item(key = "recommended_drinks_strip", contentType = "recommended_strip") {
               Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
                   modifier = Modifier.fillMaxWidth(),
@@ -326,13 +364,17 @@ fun CustomerMenuScreen(
                   horizontalArrangement = Arrangement.spacedBy(10.dp),
                   modifier = Modifier.testTag("favorites_recommendations_row"),
                 ) {
-                  items(recommended, key = { it.item.id }) { rec ->
-                    QuickRecommendationCard(
+                  items(
+                    items = recommended,
+                    key = { it.item.id },
+                    contentType = { "recommended_card" },
+                  ) { rec ->
+                    QuickRecommendationItem(
                       recommendation = rec,
                       currencyLabel = cafeConfig.currencyLabel,
                       cafeOpen = cafeConfig.open,
-                      onQuickAdd = { onAddToCart(rec.item, 1, "") },
-                      onToggleFavorite = { onToggleFavorite(rec.item.id) },
+                      onAddToCart = onAddToCart,
+                      onToggleFavorite = onToggleFavorite,
                     )
                   }
                 }
@@ -340,7 +382,7 @@ fun CustomerMenuScreen(
             }
           }
 
-          item(key = "menu_search_bar") {
+          item(key = "menu_search_bar", contentType = "search_bar") {
             OutlinedTextField(
               value = searchQuery,
               onValueChange = { searchQuery = it },
@@ -377,13 +419,17 @@ fun CustomerMenuScreen(
             )
           }
 
-          item(key = "category_cards_row") {
+          item(key = "category_cards_row", contentType = "category_row") {
             LazyRow(
               horizontalArrangement = Arrangement.spacedBy(10.dp),
               contentPadding = PaddingValues(horizontal = 2.dp),
               modifier = Modifier.testTag("category_cards_row"),
             ) {
-              items(categories, key = { it }) { category ->
+              items(
+                items = categories,
+                key = { it },
+                contentType = { "category_chip" },
+              ) { category ->
                 val isSelected = effectiveSelectedCategory.equals(category, ignoreCase = true)
                 val catImage =
                   if (category == ALL_CATEGORY_LABEL) {
@@ -391,18 +437,18 @@ fun CustomerMenuScreen(
                   } else {
                     categoryImageMap[category.trim().lowercase()] ?: "preset:signature"
                   }
-                CategoryRectangleCard(
+                CategoryCardItem(
                   categoryName = category,
                   imageUrl = catImage,
                   isSelected = isSelected,
-                  onClick = { selectedCategory = category },
+                  onSelectCategory = { selectedCategory = it },
                 )
               }
             }
           }
 
           if (filtered.isEmpty()) {
-            item(key = "empty_menu_state_card") {
+            item(key = "empty_menu_state_card", contentType = "empty_state") {
               Card(
                 shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -456,7 +502,7 @@ fun CustomerMenuScreen(
               }
             }
           } else {
-            item(key = "menu_layout_toggle_header") {
+            item(key = "menu_layout_toggle_header", contentType = "layout_toggle") {
               MenuLayoutToggleHeader(
                 itemCount = filtered.size,
                 layoutMode = activeLayoutMode,
@@ -471,6 +517,7 @@ fun CustomerMenuScreen(
               items(
                 items = itemRows,
                 key = { row -> "grid_row_${row.joinToString("_") { it.id }}" },
+                contentType = { "menu_grid_row" },
               ) { rowItems ->
                 Row(
                   modifier = Modifier.fillMaxWidth().testTag("menu_grid_row_${rowItems.first().id}"),
@@ -480,16 +527,16 @@ fun CustomerMenuScreen(
                   rowItems.forEach { menuItem ->
                     val qtyInCart = cartQuantitiesByItemId[menuItem.id] ?: 0
                     val isPopular = menuItem.featured || menuItem.id in popularItemIds
-                    MenuGridItemCard(
+                    MenuGridItemWrapper(
                       item = menuItem,
                       currencyLabel = cafeConfig.currencyLabel,
                       cafeOpen = cafeConfig.open,
                       quantityInCart = qtyInCart,
                       isFavorite = menuItem.id in favoriteIds,
                       isPopular = isPopular,
-                      onToggleFavorite = { onToggleFavorite(menuItem.id) },
-                      onAddToOrder = { onAddToCart(menuItem, 1, "") },
-                      onUpdateQuantity = { delta -> onUpdateCartQuantity?.invoke(menuItem.id, delta) },
+                      onToggleFavorite = onToggleFavorite,
+                      onAddToCart = onAddToCart,
+                      onUpdateCartQuantity = onUpdateCartQuantity,
                       modifier = Modifier.weight(1f),
                     )
                   }
@@ -499,19 +546,23 @@ fun CustomerMenuScreen(
                 }
               }
             } else {
-              items(filtered, key = { it.id }) { menuItem ->
+              items(
+                items = filtered,
+                key = { it.id },
+                contentType = { "menu_list_item" },
+              ) { menuItem ->
                 val qtyInCart = cartQuantitiesByItemId[menuItem.id] ?: 0
                 val isPopular = menuItem.featured || menuItem.id in popularItemIds
-                MenuItemCard(
+                MenuListItemWrapper(
                   item = menuItem,
                   currencyLabel = cafeConfig.currencyLabel,
                   cafeOpen = cafeConfig.open,
                   quantityInCart = qtyInCart,
                   isFavorite = menuItem.id in favoriteIds,
                   isPopular = isPopular,
-                  onToggleFavorite = { onToggleFavorite(menuItem.id) },
-                  onAddToOrder = { selectedQty -> onAddToCart(menuItem, selectedQty, "") },
-                  onUpdateCartQuantity = { delta -> onUpdateCartQuantity?.invoke(menuItem.id, delta) },
+                  onToggleFavorite = onToggleFavorite,
+                  onAddToCart = onAddToCart,
+                  onUpdateCartQuantity = onUpdateCartQuantity,
                 )
               }
             }
@@ -531,6 +582,22 @@ fun CustomerMenuScreen(
 }
 
 @Composable
+private fun CategoryCardItem(
+  categoryName: String,
+  imageUrl: String,
+  isSelected: Boolean,
+  onSelectCategory: (String) -> Unit,
+) {
+  val clickAction = remember(categoryName, onSelectCategory) { { onSelectCategory(categoryName) } }
+  CategoryRectangleCard(
+    categoryName = categoryName,
+    imageUrl = imageUrl,
+    isSelected = isSelected,
+    onClick = clickAction,
+  )
+}
+
+@Composable
 fun CategoryRectangleCard(
   categoryName: String,
   imageUrl: String,
@@ -539,10 +606,19 @@ fun CategoryRectangleCard(
   modifier: Modifier = Modifier,
 ) {
   val shape = RoundedCornerShape(16.dp)
+  val overlayBrush =
+    remember(isSelected) {
+      Brush.verticalGradient(
+        colors = listOf(
+          Color.Black.copy(alpha = if (isSelected) 0.30f else 0.40f),
+          Color.Black.copy(alpha = if (isSelected) 0.88f else 0.80f),
+        )
+      )
+    }
   Card(
     shape = shape,
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-    elevation = CardDefaults.cardElevation(defaultElevation = if (isSelected) 4.dp else 1.dp),
+    elevation = CardDefaults.cardElevation(defaultElevation = if (isSelected) 2.dp else 1.dp),
     modifier =
       modifier
         .width(116.dp)
@@ -569,14 +645,7 @@ fun CategoryRectangleCard(
       Box(
         modifier =
           Modifier.fillMaxSize()
-            .background(
-              Brush.verticalGradient(
-                colors = listOf(
-                  Color.Black.copy(alpha = if (isSelected) 0.30f else 0.40f),
-                  Color.Black.copy(alpha = if (isSelected) 0.88f else 0.80f),
-                )
-              )
-            )
+            .background(overlayBrush)
       )
       Box(
         modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 6.dp),
@@ -635,9 +704,15 @@ private fun WidePromoAdsSection(
           PromoLinkType.EXTERNAL_URL -> "افتح الرابط"
           PromoLinkType.NONE -> ""
         }
+      val primaryContainer = MaterialTheme.colorScheme.primaryContainer
+      val secondaryContainer = MaterialTheme.colorScheme.secondaryContainer
+      val promoBrush =
+        remember(primaryContainer, secondaryContainer) {
+          Brush.horizontalGradient(listOf(primaryContainer, secondaryContainer))
+        }
       Card(
         shape = RoundedCornerShape(22.dp),
-        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         modifier =
           Modifier.fillMaxWidth()
             .heightIn(min = 148.dp)
@@ -651,14 +726,7 @@ private fun WidePromoAdsSection(
         Box(
           modifier =
             Modifier.fillMaxWidth()
-              .background(
-                Brush.horizontalGradient(
-                  listOf(
-                    MaterialTheme.colorScheme.primaryContainer,
-                    MaterialTheme.colorScheme.secondaryContainer,
-                  )
-                )
-              )
+              .background(promoBrush)
               .padding(12.dp),
         ) {
           Row(
@@ -775,6 +843,25 @@ private fun WidePromoAdsSection(
 }
 
 @Composable
+private fun QuickRecommendationItem(
+  recommendation: QuickDrinkRecommendation,
+  currencyLabel: String,
+  cafeOpen: Boolean,
+  onAddToCart: (MenuItem, Int, String) -> Unit,
+  onToggleFavorite: (String) -> Unit,
+) {
+  val quickAddClick = remember(recommendation.item, onAddToCart) { { onAddToCart(recommendation.item, 1, "") } }
+  val favClick = remember(recommendation.item.id, onToggleFavorite) { { onToggleFavorite(recommendation.item.id) } }
+  QuickRecommendationCard(
+    recommendation = recommendation,
+    currencyLabel = currencyLabel,
+    cafeOpen = cafeOpen,
+    onQuickAdd = quickAddClick,
+    onToggleFavorite = favClick,
+  )
+}
+
+@Composable
 private fun QuickRecommendationCard(
   recommendation: QuickDrinkRecommendation,
   currencyLabel: String,
@@ -786,7 +873,7 @@ private fun QuickRecommendationCard(
   Card(
     shape = RoundedCornerShape(18.dp),
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
     modifier =
       Modifier.width(172.dp)
         .testTag("quick_rec_card_${item.id}"),
@@ -983,6 +1070,70 @@ private fun MenuLayoutToggleHeader(
 }
 
 @Composable
+private fun MenuGridItemWrapper(
+  item: MenuItem,
+  currencyLabel: String,
+  cafeOpen: Boolean,
+  quantityInCart: Int,
+  isFavorite: Boolean,
+  isPopular: Boolean,
+  onToggleFavorite: (String) -> Unit,
+  onAddToCart: (MenuItem, Int, String) -> Unit,
+  onUpdateCartQuantity: ((String, Int) -> Unit)?,
+  modifier: Modifier = Modifier,
+) {
+  val favClick = remember(item.id, onToggleFavorite) { { onToggleFavorite(item.id) } }
+  val addClick = remember(item, onAddToCart) { { onAddToCart(item, 1, "") } }
+  val updateQty: ((Int) -> Unit)? =
+    remember(item.id, onUpdateCartQuantity) {
+      onUpdateCartQuantity?.let { cb -> { delta -> cb(item.id, delta) } }
+    }
+  MenuGridItemCard(
+    item = item,
+    currencyLabel = currencyLabel,
+    cafeOpen = cafeOpen,
+    quantityInCart = quantityInCart,
+    isFavorite = isFavorite,
+    isPopular = isPopular,
+    onToggleFavorite = favClick,
+    onAddToOrder = addClick,
+    onUpdateQuantity = updateQty,
+    modifier = modifier,
+  )
+}
+
+@Composable
+private fun MenuListItemWrapper(
+  item: MenuItem,
+  currencyLabel: String,
+  cafeOpen: Boolean,
+  quantityInCart: Int,
+  isFavorite: Boolean,
+  isPopular: Boolean,
+  onToggleFavorite: (String) -> Unit,
+  onAddToCart: (MenuItem, Int, String) -> Unit,
+  onUpdateCartQuantity: ((String, Int) -> Unit)?,
+) {
+  val favClick = remember(item.id, onToggleFavorite) { { onToggleFavorite(item.id) } }
+  val addClick: (Int) -> Unit = remember(item, onAddToCart) { { qty -> onAddToCart(item, qty, "") } }
+  val updateQty: ((Int) -> Unit)? =
+    remember(item.id, onUpdateCartQuantity) {
+      onUpdateCartQuantity?.let { cb -> { delta -> cb(item.id, delta) } }
+    }
+  MenuItemCard(
+    item = item,
+    currencyLabel = currencyLabel,
+    cafeOpen = cafeOpen,
+    quantityInCart = quantityInCart,
+    isFavorite = isFavorite,
+    isPopular = isPopular,
+    onToggleFavorite = favClick,
+    onAddToOrder = addClick,
+    onUpdateCartQuantity = updateQty,
+  )
+}
+
+@Composable
 private fun MenuGridItemCard(
   item: MenuItem,
   currencyLabel: String,
@@ -998,7 +1149,7 @@ private fun MenuGridItemCard(
   Card(
     shape = RoundedCornerShape(20.dp),
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
     modifier =
       modifier
         .testTag("menu_item_grid_card_${item.id}"),

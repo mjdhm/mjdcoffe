@@ -24,6 +24,7 @@ import com.example.data.FavoriteDrinksStore
 import com.example.data.LoyaltyCoupon
 import com.example.data.MenuCategory
 import com.example.data.MenuItem
+import com.example.data.MenuItemsCache
 import com.example.data.MenuLayoutMode
 import com.example.data.NotificationRetentionFilter
 import com.example.data.OrderStatus
@@ -69,8 +70,11 @@ class CafeViewModel(
   val isAdminUser: Boolean,
   private val appContext: Context,
   initialCafeConfig: CafeConfig = CafeConfig(),
+  initialMenuItems: List<MenuItem> = emptyList(),
   initialCachedRegistration: CachedCustomerRegistration? = null,
   initialLastSavedRegistration: CachedCustomerRegistration? = null,
+  initialFavorites: Set<String> = emptySet(),
+  initialMenuLayoutMode: MenuLayoutMode = MenuLayoutMode.GRID,
 ) : ViewModel() {
 
   private fun <T> Flow<T>.toUiStateFlow(
@@ -107,12 +111,13 @@ class CafeViewModel(
       )
 
   private val configCache by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { CafeConfigCache(appContext) }
+  private val menuCache by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { MenuItemsCache(appContext) }
   private val profileCache by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { CustomerProfileCache(appContext) }
   private val favoritesCache by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { FavoriteDrinksCache(appContext) }
   private val notificationsCache by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { DismissedNotificationsCache(appContext) }
-  private val _favoriteItemIds = MutableStateFlow<Set<String>>(emptySet())
+  private val _favoriteItemIds = MutableStateFlow(initialFavorites)
   val favoriteItemIds: StateFlow<Set<String>> = _favoriteItemIds.asStateFlow()
-  private val _menuLayoutMode = MutableStateFlow(MenuLayoutMode.GRID)
+  private val _menuLayoutMode = MutableStateFlow(initialMenuLayoutMode)
   val menuLayoutMode: StateFlow<MenuLayoutMode> = _menuLayoutMode.asStateFlow()
   private val _cachedRegistration = MutableStateFlow(initialCachedRegistration)
   private val _lastSavedRegistration = MutableStateFlow(initialLastSavedRegistration)
@@ -143,7 +148,10 @@ class CafeViewModel(
 
   val menuItemsState: StateFlow<UiState<List<MenuItem>>> =
     repository.observeMenuItems()
-      .toUiStateFlow(errorFallback = "تعذر تحميل قائمة المشروبات")
+      .toUiStateFlow(
+        initial = if (initialMenuItems.isNotEmpty()) UiState.Success(initialMenuItems) else UiState.Loading,
+        errorFallback = "تعذر تحميل قائمة المشروبات",
+      )
 
   val customerOrdersState: StateFlow<UiState<List<CafeOrder>>> =
     repository.observeCustomerOrders(currentUserId)
@@ -279,13 +287,15 @@ class CafeViewModel(
   init {
     viewModelScope.launch(Dispatchers.IO) {
       profileCache.setCachedAdmin(currentUserId, isAdminUser)
-      CafeNotificationHelper.scheduleBackgroundSync(appContext)
       CafeNotificationHelper.startAdminListenerServiceIfEligible(appContext, isAdminUser)
       val cachedForUid = initialCachedRegistration ?: profileCache.getForUid(currentUserId)
       val lastSaved = initialLastSavedRegistration ?: profileCache.getLastSaved()
       _cachedRegistration.value = cachedForUid
       _lastSavedRegistration.value = lastSaved
-      _favoriteItemIds.value = favoritesCache.load(currentUserId)
+      if (initialFavorites.isEmpty()) {
+        val loadedFavs = favoritesCache.load(currentUserId)
+        if (loadedFavs.isNotEmpty()) _favoriteItemIds.value = loadedFavs
+      }
       _menuLayoutMode.value = favoritesCache.loadMenuLayoutMode(currentUserId)
 
       repository.ensureUserAndCouponInitialized(
@@ -296,13 +306,58 @@ class CafeViewModel(
         floor = cachedForUid?.floor.orEmpty(),
         customFieldValues = cachedForUid?.customFieldValues ?: emptyMap(),
       )
+      delay(1500L)
+      CafeNotificationHelper.scheduleBackgroundSync(appContext)
       if (isAdminUser) {
         repository.seedDefaultCafeDataIfEmpty()
       }
     }
+    viewModelScope.launch(Dispatchers.Default) {
+      val initialKeys =
+        buildList {
+          add(initialCafeConfig.bannerImageKey)
+          add(initialCafeConfig.signatureImageKey)
+          add(initialCafeConfig.startHeroImageKey)
+          initialCafeConfig.promoAds.forEach { add(it.imageUrl) }
+          initialCafeConfig.menuCategories.forEach { add(it.imageUrl) }
+          initialMenuItems.forEach { add(it.imageUrl) }
+        }
+      if (initialKeys.isNotEmpty()) {
+        com.example.ui.components.DataUriByteCache.prewarmDataUris(initialKeys)
+      }
+    }
     viewModelScope.launch(Dispatchers.IO) {
+      var lastSavedConfig = initialCafeConfig
       cafeConfig.collect { cfg ->
-        configCache.save(cfg)
+        if (cfg != lastSavedConfig) {
+          lastSavedConfig = cfg
+          configCache.save(cfg)
+          launch(Dispatchers.Default) {
+            val cfgKeys =
+              buildList {
+                add(cfg.bannerImageKey)
+                add(cfg.signatureImageKey)
+                add(cfg.startHeroImageKey)
+                cfg.promoAds.forEach { add(it.imageUrl) }
+                cfg.menuCategories.forEach { add(it.imageUrl) }
+              }
+            com.example.ui.components.DataUriByteCache.prewarmDataUris(cfgKeys)
+          }
+        }
+      }
+    }
+    viewModelScope.launch(Dispatchers.IO) {
+      var lastSavedMenu = initialMenuItems
+      menuItemsState.collect { state ->
+        if (state is UiState.Success && state.data != lastSavedMenu) {
+          lastSavedMenu = state.data
+          menuCache.save(state.data)
+          launch(Dispatchers.Default) {
+            com.example.ui.components.DataUriByteCache.prewarmDataUris(
+              state.data.map { it.imageUrl }
+            )
+          }
+        }
       }
     }
     if (!isAdminUser) {
@@ -351,6 +406,7 @@ class CafeViewModel(
       }
     }
     viewModelScope.launch(Dispatchers.IO) {
+      delay(1500L)
       CafeFcmManager.syncFcmRegistration(
         repository = repository,
         isAdminUser = isAdminUser,
