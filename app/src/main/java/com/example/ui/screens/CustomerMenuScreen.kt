@@ -936,10 +936,10 @@ private fun QuickRecommendationCard(
         maxLines = 2,
         overflow = TextOverflow.Ellipsis,
       )
-      Text(
-        text = CafeFormatters.formatPrice(item.price, currencyLabel),
+      MenuPriceText(
+        price = item.price,
+        currencyLabel = currencyLabel,
         style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-        color = MaterialTheme.colorScheme.primary,
       )
 
       FilledTonalButton(
@@ -1254,12 +1254,11 @@ private fun MenuGridItemCard(
           maxLines = 2,
           overflow = TextOverflow.Ellipsis,
         )
-        Text(
-          text = CafeFormatters.formatPrice(item.price, currencyLabel),
+        MenuPriceText(
+          price = item.price,
+          currencyLabel = currencyLabel,
           style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-          color = MaterialTheme.colorScheme.primary,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.testTag("menu_item_price_${item.id}"),
         )
 
         if (!item.available) {
@@ -1418,10 +1417,11 @@ fun MenuItemCard(
               )
             }
           }
-          Text(
-            text = CafeFormatters.formatPrice(item.price, currencyLabel),
+          MenuPriceText(
+            price = item.price,
+            currencyLabel = currencyLabel,
             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.testTag("menu_list_price_${item.id}"),
           )
           if (item.description.isNotBlank()) {
             Spacer(Modifier.height(4.dp))
@@ -1515,5 +1515,37 @@ fun MenuItemCard(
         }
       }
     }
+  }
+}
+
+@Composable
+private fun MenuPriceText(
+  price: Double,
+  currencyLabel: String,
+  style: androidx.compose.ui.text.TextStyle,
+  modifier: Modifier = Modifier,
+) {
+  val numberText = CafeFormatters.formatPriceNumber(price)
+  val resolvedCurrency = CafeFormatters.resolveCurrencyLabel(currencyLabel)
+  Row(
+    modifier = modifier,
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(4.dp),
+  ) {
+    Text(
+      text = numberText,
+      style = style,
+      color = MaterialTheme.colorScheme.primary,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+      modifier = Modifier.weight(1f, fill = false),
+    )
+    Text(
+      text = resolvedCurrency,
+      style = style,
+      color = MaterialTheme.colorScheme.primary,
+      maxLines = 1,
+      softWrap = false,
+    )
   }
 }

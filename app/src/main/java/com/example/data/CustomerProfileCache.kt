@@ -2,6 +2,8 @@ package com.example.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.google.firebase.Timestamp
+import java.util.Date
 
 data class CachedCustomerRegistration(
   val userId: String,
@@ -14,6 +16,13 @@ data class CachedCustomerRegistration(
   val referralCode: String = "",
   val referredByCode: String = "",
   val referredByUserId: String = "",
+  val lastSpinAtMs: Long = 0L,
+  val spinCount: Long = 0L,
+  val lastFreeDrinkSpinCount: Long = 0L,
+  val freeDrinkCredits: Long = 0L,
+  val activeDiscountPercent: Long = 0L,
+  val discountGrantedAtMs: Long = 0L,
+  val referralDiscountPercent: Long = 0L,
 ) {
   fun isComplete(): Boolean =
     fullName.isNotBlank() &&
@@ -30,6 +39,13 @@ data class CachedCustomerRegistration(
       shopName = shopName.trim(),
       floor = floor.trim(),
       avatarImageUrl = avatarImageUrl,
+      lastSpinAt = lastSpinAtMs.takeIf { it > 0L }?.let { Timestamp(Date(it)) },
+      spinCount = spinCount,
+      lastFreeDrinkSpinCount = lastFreeDrinkSpinCount,
+      discountGrantedAt = discountGrantedAtMs.takeIf { it > 0L }?.let { Timestamp(Date(it)) },
+      activeDiscountPercent = activeDiscountPercent,
+      referralDiscountPercent = referralDiscountPercent,
+      freeDrinkCredits = freeDrinkCredits,
       referralCode = referralCode,
       referredByCode = referredByCode,
       referredByUserId = referredByUserId,
@@ -43,6 +59,16 @@ data class CachedCustomerRegistration(
       shopName = shopName.trim(),
       floor = floor.trim(),
       avatarImageUrl = remote.avatarImageUrl.ifBlank { avatarImageUrl },
+      lastSpinAt = remote.lastSpinAt ?: lastSpinAtMs.takeIf { it > 0L }?.let { Timestamp(Date(it)) },
+      spinCount = maxOf(remote.spinCount, spinCount),
+      lastFreeDrinkSpinCount = maxOf(remote.lastFreeDrinkSpinCount, lastFreeDrinkSpinCount),
+      discountGrantedAt =
+        remote.discountGrantedAt ?: discountGrantedAtMs.takeIf { it > 0L }?.let { Timestamp(Date(it)) },
+      activeDiscountPercent =
+        if (remote.activeDiscountPercent > 0L) remote.activeDiscountPercent else activeDiscountPercent,
+      referralDiscountPercent =
+        if (remote.referralDiscountPercent > 0L) remote.referralDiscountPercent else referralDiscountPercent,
+      freeDrinkCredits = maxOf(remote.freeDrinkCredits, freeDrinkCredits),
       referralCode = remote.referralCode.ifBlank { referralCode },
       referredByCode = remote.referredByCode.ifBlank { referredByCode },
       referredByUserId = remote.referredByUserId.ifBlank { referredByUserId },
@@ -61,6 +87,13 @@ data class CachedCustomerRegistration(
         "referralCode" to referralCode,
         "referredByCode" to referredByCode,
         "referredByUserId" to referredByUserId,
+        "lastSpinAtMs" to lastSpinAtMs,
+        "spinCount" to spinCount,
+        "lastFreeDrinkSpinCount" to lastFreeDrinkSpinCount,
+        "freeDrinkCredits" to freeDrinkCredits,
+        "activeDiscountPercent" to activeDiscountPercent,
+        "discountGrantedAtMs" to discountGrantedAtMs,
+        "referralDiscountPercent" to referralDiscountPercent,
         "customFieldValues" to customFieldValues,
       )
     )
@@ -87,6 +120,17 @@ data class CachedCustomerRegistration(
           referralCode = (json["referralCode"] as? String) ?: "",
           referredByCode = (json["referredByCode"] as? String) ?: "",
           referredByUserId = (json["referredByUserId"] as? String) ?: "",
+          lastSpinAtMs = (json["lastSpinAtMs"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L,
+          spinCount = (json["spinCount"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L,
+          lastFreeDrinkSpinCount =
+            (json["lastFreeDrinkSpinCount"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L,
+          freeDrinkCredits = (json["freeDrinkCredits"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L,
+          activeDiscountPercent =
+            (json["activeDiscountPercent"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L,
+          discountGrantedAtMs =
+            (json["discountGrantedAtMs"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L,
+          referralDiscountPercent =
+            (json["referralDiscountPercent"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L,
         )
       return if (reg.isComplete()) reg else null
     }
@@ -116,7 +160,20 @@ object CustomerProfileResolver {
       is UiState.Success -> {
         val remote = remoteState.data
         when {
-          remote != null && remote.isRegistrationComplete() -> remoteState
+          remote != null && remote.isRegistrationComplete() -> {
+            if (remote.lastSpinAt == null && cachedForUid != null && cachedForUid.lastSpinAtMs > 0L) {
+              UiState.Success(
+                remote.copy(
+                  lastSpinAt = Timestamp(Date(cachedForUid.lastSpinAtMs)),
+                  spinCount = maxOf(remote.spinCount, cachedForUid.spinCount),
+                  lastFreeDrinkSpinCount =
+                    maxOf(remote.lastFreeDrinkSpinCount, cachedForUid.lastFreeDrinkSpinCount),
+                )
+              )
+            } else {
+              remoteState
+            }
+          }
           cachedForUid != null && cachedForUid.isComplete() ->
             UiState.Success(cachedForUid.mergeInto(remote))
           else -> remoteState
@@ -163,6 +220,13 @@ class CustomerProfileCache(context: Context) {
         referralCode = existing?.referralCode.orEmpty(),
         referredByCode = existing?.referredByCode.orEmpty(),
         referredByUserId = existing?.referredByUserId.orEmpty(),
+        lastSpinAtMs = existing?.lastSpinAtMs ?: getSpinTimestamp(cleanUid),
+        spinCount = existing?.spinCount ?: 0L,
+        lastFreeDrinkSpinCount = existing?.lastFreeDrinkSpinCount ?: 0L,
+        freeDrinkCredits = existing?.freeDrinkCredits ?: 0L,
+        activeDiscountPercent = existing?.activeDiscountPercent ?: 0L,
+        discountGrantedAtMs = existing?.discountGrantedAtMs ?: 0L,
+        referralDiscountPercent = existing?.referralDiscountPercent ?: 0L,
       )
     if (!entry.isComplete() || entry.userId.isBlank()) return null
     val json = entry.toJsonString()
@@ -177,6 +241,10 @@ class CustomerProfileCache(context: Context) {
     val uid = profile.userId.ifBlank { profile.id }
     val cleanUid = uid.trim()
     val existing = getForUid(cleanUid)
+    val remoteSpinMs = profile.lastSpinAt?.toDate()?.time ?: 0L
+    if (remoteSpinMs > 0L) {
+      saveSpinTimestamp(cleanUid, remoteSpinMs)
+    }
     val entry =
       CachedCustomerRegistration(
         userId = cleanUid,
@@ -189,6 +257,14 @@ class CustomerProfileCache(context: Context) {
         referralCode = profile.referralCode.ifBlank { existing?.referralCode.orEmpty() },
         referredByCode = profile.referredByCode.ifBlank { existing?.referredByCode.orEmpty() },
         referredByUserId = profile.referredByUserId.ifBlank { existing?.referredByUserId.orEmpty() },
+        lastSpinAtMs = remoteSpinMs.takeIf { it > 0L } ?: (existing?.lastSpinAtMs ?: 0L),
+        spinCount = profile.spinCount,
+        lastFreeDrinkSpinCount = profile.lastFreeDrinkSpinCount,
+        freeDrinkCredits = profile.freeDrinkCredits,
+        activeDiscountPercent = profile.activeDiscountPercent,
+        discountGrantedAtMs =
+          profile.discountGrantedAt?.toDate()?.time ?: (existing?.discountGrantedAtMs ?: 0L),
+        referralDiscountPercent = profile.referralDiscountPercent,
       )
     if (!entry.isComplete() || entry.userId.isBlank()) return null
     val json = entry.toJsonString()
@@ -197,6 +273,33 @@ class CustomerProfileCache(context: Context) {
       .putString(KEY_LAST_SAVED, json)
       .apply()
     return entry
+  }
+
+  fun saveSpinTimestamp(userId: String, spinAtMs: Long) {
+    val cleanUid = userId.trim()
+    if (cleanUid.isBlank()) return
+    val edit = prefs.edit()
+    if (spinAtMs > 0L) {
+      edit.putLong(spinKeyForUid(cleanUid), spinAtMs)
+    } else {
+      edit.remove(spinKeyForUid(cleanUid))
+    }
+    val existing = getForUid(cleanUid)
+    if (existing != null) {
+      val updated = existing.copy(lastSpinAtMs = spinAtMs.coerceAtLeast(0L))
+      val json = updated.toJsonString()
+      edit.putString(keyForUid(cleanUid), json)
+      edit.putString(KEY_LAST_SAVED, json)
+    }
+    edit.apply()
+  }
+
+  fun getSpinTimestamp(userId: String): Long {
+    val cleanUid = userId.trim()
+    if (cleanUid.isBlank()) return 0L
+    val dedicated = prefs.getLong(spinKeyForUid(cleanUid), 0L)
+    if (dedicated > 0L) return dedicated
+    return getForUid(cleanUid)?.lastSpinAtMs ?: 0L
   }
 
   fun markReferredBy(
@@ -252,5 +355,6 @@ class CustomerProfileCache(context: Context) {
     const val KEY_LAST_SAVED = "last_saved_customer_profile"
     fun keyForUid(uid: String) = "profile_$uid"
     fun adminKeyForUid(uid: String) = "is_admin_$uid"
+    fun spinKeyForUid(uid: String) = "last_spin_ms_$uid"
   }
 }

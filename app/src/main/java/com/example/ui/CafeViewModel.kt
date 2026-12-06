@@ -30,6 +30,7 @@ import com.example.data.NotificationRetentionFilter
 import com.example.data.OrderStatus
 import com.example.data.PaymentStatus
 import com.example.data.PopularDrinkLogic
+import com.example.data.SpinCooldownActiveException
 import com.example.data.UiState
 import com.example.data.UserProfile
 import com.example.data.WheelPrize
@@ -38,6 +39,7 @@ import com.example.notifications.CafeFcmManager
 import com.example.notifications.CafeNotificationHelper
 import com.example.notifications.SpinWheelNotificationScheduler
 import com.google.firebase.Timestamp
+import java.util.Date
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -85,6 +87,7 @@ class CafeViewModel(
       .catch { error ->
         val firestoreError = error.unwrapFirestoreException()
         if (firestoreError == null && error is CancellationException) throw error
+        if (repository.currentAuthenticatedUid() != currentUserId) return@catch
         val rootError = firestoreError ?: error
         Log.w("CafeViewModel", errorFallback, rootError)
         emit(UiState.Error(rootError.message ?: errorFallback))
@@ -92,7 +95,7 @@ class CafeViewModel(
       .flowOn(Dispatchers.Default)
       .stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000L),
+        started = SharingStarted.WhileSubscribed(stopTimeoutMillis = 0L, replayExpirationMillis = 0L),
         initialValue = initial,
       )
 
@@ -101,12 +104,13 @@ class CafeViewModel(
       .catch { error ->
         val firestoreError = error.unwrapFirestoreException()
         if (firestoreError == null && error is CancellationException) throw error
+        if (repository.currentAuthenticatedUid() != currentUserId) return@catch
         Log.w("CafeViewModel", "Error observing cafe config", error)
       }
       .flowOn(Dispatchers.Default)
       .stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000L),
+        started = SharingStarted.WhileSubscribed(stopTimeoutMillis = 0L, replayExpirationMillis = 0L),
         initialValue = initialCafeConfig,
       )
 
@@ -123,6 +127,7 @@ class CafeViewModel(
   private val _lastSavedRegistration = MutableStateFlow(initialLastSavedRegistration)
   val lastSavedRegistration: StateFlow<CachedCustomerRegistration?> =
     _lastSavedRegistration.asStateFlow()
+  private val _optimisticSpinAtMs = MutableStateFlow(0L)
   private var hasSyncedCachedProfileToRemote = false
 
   private val remoteUserProfileState: StateFlow<UiState<UserProfile?>> =
@@ -137,12 +142,22 @@ class CafeViewModel(
     }
 
   val userProfileState: StateFlow<UiState<UserProfile?>> =
-    combine(remoteUserProfileState, _cachedRegistration) { remoteState, cached ->
-      CustomerProfileResolver.resolve(remoteState, cached)
+    combine(remoteUserProfileState, _cachedRegistration, _optimisticSpinAtMs) { remoteState, cached, optimisticMs ->
+      val resolved = CustomerProfileResolver.resolve(remoteState, cached)
+      if (resolved is UiState.Success && resolved.data != null && optimisticMs > 0L) {
+        val currentRemoteMs = resolved.data.lastSpinAt?.toDate()?.time ?: 0L
+        if (currentRemoteMs == 0L || optimisticMs > currentRemoteMs) {
+          UiState.Success(resolved.data.copy(lastSpinAt = Timestamp(Date(optimisticMs))))
+        } else {
+          resolved
+        }
+      } else {
+        resolved
+      }
     }
       .stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000L),
+        started = SharingStarted.WhileSubscribed(stopTimeoutMillis = 0L, replayExpirationMillis = 0L),
         initialValue = initialResolvedProfileState,
       )
 
@@ -167,7 +182,7 @@ class CafeViewModel(
       .flowOn(Dispatchers.Default)
       .stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000L),
+        started = SharingStarted.WhileSubscribed(stopTimeoutMillis = 0L, replayExpirationMillis = 0L),
         initialValue = emptySet(),
       )
 
@@ -194,6 +209,7 @@ class CafeViewModel(
             .catch { error ->
               val firestoreError = error.unwrapFirestoreException()
               if (firestoreError == null && error is CancellationException) throw error
+              if (repository.currentAuthenticatedUid() != currentUserId) return@catch
               val rootError = firestoreError ?: error
               emit(UiState.Error(rootError.message ?: "تعذر تتبع حالة الطلب"))
             }
@@ -202,7 +218,7 @@ class CafeViewModel(
       .flowOn(Dispatchers.Default)
       .stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000L),
+        started = SharingStarted.WhileSubscribed(stopTimeoutMillis = 0L, replayExpirationMillis = 0L),
         initialValue = UiState.Loading,
       )
 
@@ -292,6 +308,10 @@ class CafeViewModel(
       val lastSaved = initialLastSavedRegistration ?: profileCache.getLastSaved()
       _cachedRegistration.value = cachedForUid
       _lastSavedRegistration.value = lastSaved
+      val savedSpinMs = profileCache.getSpinTimestamp(currentUserId)
+      if (savedSpinMs > 0L && _optimisticSpinAtMs.value < savedSpinMs) {
+        _optimisticSpinAtMs.value = savedSpinMs
+      }
       if (initialFavorites.isEmpty()) {
         val loadedFavs = favoritesCache.load(currentUserId)
         if (loadedFavs.isNotEmpty()) _favoriteItemIds.value = loadedFavs
@@ -611,6 +631,7 @@ class CafeViewModel(
   }
 
   private val _isClaimingWheel = MutableStateFlow(false)
+  val isClaimingWheel: StateFlow<Boolean> = _isClaimingWheel.asStateFlow()
 
   fun claimWheelPrize(prize: WheelPrize) {
     if (_isClaimingWheel.value) return
@@ -625,26 +646,54 @@ class CafeViewModel(
     }
     viewModelScope.launch {
       _isClaimingWheel.value = true
+      val previousSpinMs = profile.lastSpinAt?.toDate()?.time ?: 0L
+      val attemptSpinMs = System.currentTimeMillis()
+      _optimisticSpinAtMs.value = attemptSpinMs
+      withContext(Dispatchers.IO) {
+        profileCache.saveSpinTimestamp(currentUserId, attemptSpinMs)
+      }
       try {
         val res = repository.claimWheelReward(profile, prize)
-        if (res.isSuccess) {
-          withContext(Dispatchers.IO) {
-            SpinWheelNotificationScheduler.syncSchedule(
-              context = appContext,
-              userId = currentUserId,
-              lastSpinAt = Timestamp.now(),
-            )
-          }
-          val msg =
-            when (prize.type) {
-              "FREE_DRINK" -> "ربحت مشروباً مجانياً!"
-              "DISCOUNT" -> "ربحت حسم ${prize.value}% على طلبك التالي (صالح لمدة 24 ساعة)!"
-              else -> "حظاً أوفر في المرة القادمة!"
+        res.fold(
+          onSuccess = { updatedProfile ->
+            val savedSpinAt = updatedProfile.lastSpinAt ?: Timestamp(Date(attemptSpinMs))
+            _optimisticSpinAtMs.value = savedSpinAt.toDate().time
+            withContext(Dispatchers.IO) {
+              profileCache.saveSpinTimestamp(currentUserId, savedSpinAt.toDate().time)
+              profileCache.save(updatedProfile)?.let { savedReg ->
+                _cachedRegistration.value = savedReg
+                _lastSavedRegistration.value = savedReg
+              }
+              SpinWheelNotificationScheduler.syncSchedule(
+                context = appContext,
+                userId = currentUserId,
+                lastSpinAt = savedSpinAt,
+              )
             }
-          _snackbarEvents.tryEmit(msg)
-        } else {
-          _snackbarEvents.tryEmit(res.exceptionOrNull()?.message ?: "تعذر لف الدولاب")
-        }
+            val msg =
+              when (prize.type) {
+                "FREE_DRINK" -> "ربحت مشروباً مجانياً!"
+                "DISCOUNT" -> "ربحت حسم ${prize.value}% على طلبك التالي (صالح لمدة 24 ساعة)!"
+                else -> "حظاً أوفر في المرة القادمة!"
+              }
+            _snackbarEvents.tryEmit(msg)
+          },
+          onFailure = { error ->
+            if (error is SpinCooldownActiveException) {
+              val serverSpinMs = error.lastSpinAt?.toDate()?.time ?: attemptSpinMs
+              _optimisticSpinAtMs.value = serverSpinMs
+              withContext(Dispatchers.IO) {
+                profileCache.saveSpinTimestamp(currentUserId, serverSpinMs)
+              }
+            } else {
+              _optimisticSpinAtMs.value = previousSpinMs
+              withContext(Dispatchers.IO) {
+                profileCache.saveSpinTimestamp(currentUserId, previousSpinMs)
+              }
+            }
+            _snackbarEvents.tryEmit(error.message ?: "تعذر لف الدولاب")
+          },
+        )
       } finally {
         _isClaimingWheel.value = false
       }

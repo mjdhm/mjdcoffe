@@ -336,7 +336,7 @@ service cloud.firestore {
             'discountGrantedAt', 'activeDiscountPercent', 'freeDrinkCredits', 'updatedAt'
           ]) &&
           (!('lastSpinAt' in existing()) || request.time >= existing().lastSpinAt + duration.value(24, 'h')) &&
-          incoming().activeDiscountPercent <= 50 &&
+          (incoming().activeDiscountPercent <= 50 || incoming().activeDiscountPercent == existing().activeDiscountPercent) &&
           (
             !('spinCount' in incoming()) ||
             (!('spinCount' in existing()) && incoming().spinCount == 1) ||

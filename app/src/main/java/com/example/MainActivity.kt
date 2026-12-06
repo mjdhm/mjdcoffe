@@ -12,9 +12,13 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
@@ -33,6 +37,7 @@ import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.ShoppingBag
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -53,6 +58,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -84,7 +90,9 @@ import com.example.data.CafeConfig
 import com.example.data.CafeRepository
 import com.example.data.CustomerMessagesLogic
 import com.example.data.CustomerNavState
+import com.example.data.CustomerProfileCache
 import com.example.data.CustomerTab
+import com.example.data.FavoriteDrinksCache
 import com.example.data.MenuItem
 import com.example.data.MenuLayoutMode
 import com.example.data.NavHistoryStack
@@ -183,9 +191,34 @@ fun AppNavigation(
 
   val activeAuth = snapshot.auth
   val activeDb = snapshot.db
+  val appNavScope = rememberCoroutineScope()
   val currentUser by
     activeAuth.authStateFlow().collectAsStateWithLifecycle(initialValue = snapshot.initialUser)
   val user = currentUser
+  var isSigningOut by remember { mutableStateOf(false) }
+  var authSessionNonce by remember { mutableIntStateOf(0) }
+
+  LaunchedEffect(user?.uid) {
+    if (user == null) {
+      isSigningOut = false
+    }
+  }
+
+  val initiateSignOut: () -> Unit = remember(context, appNavScope) {
+    {
+      if (!isSigningOut) {
+        isSigningOut = true
+        CafeNotificationHelper.stopAdminListenerService(context)
+        appNavScope.launch {
+          delay(90L)
+          authSessionNonce += 1
+          signOutUser(context, appNavScope) {
+            isSigningOut = false
+          }
+        }
+      }
+    }
+  }
 
   if (user == null) {
     LaunchedEffect(Unit) {
@@ -205,23 +238,65 @@ fun AppNavigation(
         onAuthSuccess = {},
       )
     }
+  } else if (isSigningOut) {
+    RoastAndOrderTheme(cafeConfig = snapshot.cachedConfig) {
+      Box(
+        modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
+        contentAlignment = Alignment.Center,
+      ) {
+        CircularProgressIndicator()
+      }
+    }
   } else {
-    key(user.uid) {
+    val sessionProfileCache = remember(context) { CustomerProfileCache(context) }
+    val sessionFavoritesCache = remember(context) { FavoriteDrinksCache(context) }
+    val isColdStartSameUser = authSessionNonce == 0 && user.uid == snapshot.initialUser?.uid
+    val sessionCachedReg =
+      remember(user.uid, authSessionNonce) {
+        if (isColdStartSameUser) {
+          snapshot.cachedForUid?.takeIf { it.userId == user.uid }
+        } else {
+          sessionProfileCache.getForUid(user.uid)
+        }
+      }
+    val sessionLastSaved =
+      remember(user.uid, authSessionNonce) {
+        if (isColdStartSameUser) snapshot.lastSavedRegistration
+        else sessionProfileCache.getLastSaved()
+      }
+    val sessionCachedAdmin =
+      remember(user.uid, authSessionNonce) {
+        if (isColdStartSameUser) snapshot.initialCachedAdmin
+        else sessionProfileCache.isCachedAdmin(user.uid)
+      }
+    val sessionFavorites =
+      remember(user.uid, authSessionNonce) {
+        if (isColdStartSameUser) snapshot.initialFavorites
+        else sessionFavoritesCache.load(user.uid)
+      }
+    val sessionLayoutMode =
+      remember(user.uid, authSessionNonce) {
+        if (isColdStartSameUser) snapshot.initialMenuLayoutMode
+        else sessionFavoritesCache.loadMenuLayoutMode(user.uid)
+      }
+
+    key(user.uid, authSessionNonce) {
       AuthenticatedCafeApp(
         user = user,
+        sessionNonce = authSessionNonce,
         firestore = activeDb,
         firebaseAuth = activeAuth,
         initialCafeConfig = snapshot.cachedConfig,
         initialMenuItems = snapshot.cachedMenuItems,
-        initialCachedRegistration =
-          snapshot.cachedForUid?.takeIf { it.userId == user.uid },
-        initialLastSavedRegistration = snapshot.lastSavedRegistration,
-        initialCachedAdmin = snapshot.initialCachedAdmin,
-        initialFavorites = snapshot.initialFavorites,
-        initialMenuLayoutMode = snapshot.initialMenuLayoutMode,
+        initialCachedRegistration = sessionCachedReg,
+        initialLastSavedRegistration = sessionLastSaved,
+        initialCachedAdmin = sessionCachedAdmin,
+        initialFavorites = sessionFavorites,
+        initialMenuLayoutMode = sessionLayoutMode,
         pendingOrderId = pendingOrderId,
         pendingAdminAlert = pendingAdminAlert,
         onDeepLinkHandled = onDeepLinkHandled,
+        onSignOut = initiateSignOut,
       )
     }
   }
@@ -230,6 +305,7 @@ fun AppNavigation(
 @Composable
 private fun AuthenticatedCafeApp(
   user: FirebaseUser,
+  sessionNonce: Int,
   firestore: FirebaseFirestore,
   firebaseAuth: FirebaseAuth,
   initialCafeConfig: CafeConfig,
@@ -242,14 +318,15 @@ private fun AuthenticatedCafeApp(
   pendingOrderId: String?,
   pendingAdminAlert: Boolean,
   onDeepLinkHandled: () -> Unit,
+  onSignOut: () -> Unit,
 ) {
-  val sharedRepository = remember(user.uid, firestore, firebaseAuth) {
+  val sharedRepository = remember(user.uid, sessionNonce, firestore, firebaseAuth) {
     CafeRepository(db = firestore, auth = firebaseAuth)
   }
   val isPrimaryAdmin =
     user.isEmailVerified && AdminEmailLogic.isProtectedPrimary(user.email.orEmpty())
   val isListedAdmin by
-    remember(user.uid, user.email, user.isEmailVerified, isPrimaryAdmin) {
+    remember(user.uid, sessionNonce, user.email, user.isEmailVerified, isPrimaryAdmin) {
       if (user.isEmailVerified && !isPrimaryAdmin && !user.email.isNullOrBlank()) {
         sharedRepository.observeIsEmailAdmin(user.email.orEmpty())
       } else {
@@ -259,9 +336,10 @@ private fun AuthenticatedCafeApp(
 
   val isAdmin = user.isEmailVerified && (isPrimaryAdmin || isListedAdmin)
 
-  key(user.uid, isAdmin) {
+  key(user.uid, sessionNonce, isAdmin) {
     AuthenticatedCafeShell(
       user = user,
+      sessionNonce = sessionNonce,
       sharedRepository = sharedRepository,
       isAdmin = isAdmin,
       initialCafeConfig = initialCafeConfig,
@@ -273,6 +351,7 @@ private fun AuthenticatedCafeApp(
       pendingOrderId = pendingOrderId,
       pendingAdminAlert = pendingAdminAlert,
       onDeepLinkHandled = onDeepLinkHandled,
+      onSignOut = onSignOut,
     )
   }
 }
@@ -281,6 +360,7 @@ private fun AuthenticatedCafeApp(
 @Composable
 private fun AuthenticatedCafeShell(
   user: FirebaseUser,
+  sessionNonce: Int,
   sharedRepository: CafeRepository,
   isAdmin: Boolean,
   initialCafeConfig: CafeConfig,
@@ -292,6 +372,7 @@ private fun AuthenticatedCafeShell(
   pendingOrderId: String?,
   pendingAdminAlert: Boolean,
   onDeepLinkHandled: () -> Unit,
+  onSignOut: () -> Unit,
 ) {
   val context = LocalContext.current
   val lifecycleOwner = LocalLifecycleOwner.current
@@ -299,7 +380,7 @@ private fun AuthenticatedCafeShell(
 
   val viewModel: CafeViewModel =
     viewModel(
-      key = "${user.uid}_$isAdmin",
+      key = "${user.uid}_${isAdmin}_$sessionNonce",
       factory =
         viewModelFactory {
           initializer {
@@ -325,7 +406,7 @@ private fun AuthenticatedCafeShell(
 
   val cartViewModel: CartViewModel =
     viewModel(
-      key = "cart_${user.uid}",
+      key = "cart_${user.uid}_$sessionNonce",
       factory =
         viewModelFactory {
           initializer {
@@ -352,6 +433,7 @@ private fun AuthenticatedCafeShell(
   val adminEmailsState by viewModel.adminEmailsState.collectAsStateWithLifecycle()
   val isSavingProfile by viewModel.isSavingProfile.collectAsStateWithLifecycle()
   val isRedeemingReferral by viewModel.isRedeemingReferral.collectAsStateWithLifecycle()
+  val isClaimingWheel by viewModel.isClaimingWheel.collectAsStateWithLifecycle()
   val lastSavedRegistration by viewModel.lastSavedRegistration.collectAsStateWithLifecycle()
   val favoriteItemIds by viewModel.favoriteItemIds.collectAsStateWithLifecycle()
   val menuLayoutMode by viewModel.menuLayoutMode.collectAsStateWithLifecycle()
@@ -717,6 +799,37 @@ private fun AuthenticatedCafeShell(
       return@RoastAndOrderTheme
     }
 
+    if (userProfileState is UiState.Error && userProfile == null) {
+      val errMsg = (userProfileState as UiState.Error).message
+      Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets.safeDrawing,
+      ) { innerPadding ->
+        Box(
+          modifier = Modifier.fillMaxSize().padding(innerPadding).padding(24.dp),
+          contentAlignment = Alignment.Center,
+        ) {
+          Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            Text(
+              text = errMsg.ifBlank { "تعذر تحميل بيانات الحساب" },
+              style = MaterialTheme.typography.bodyLarge,
+              color = MaterialTheme.colorScheme.error,
+            )
+            Button(
+              onClick = onSignOut,
+              modifier = Modifier.minimumInteractiveComponentSize().testTag("error_recovery_sign_out_button"),
+            ) {
+              Text("العودة لتسجيل الدخول")
+            }
+          }
+        }
+      }
+      return@RoastAndOrderTheme
+    }
+
     if (userProfile != null && !userProfile.isRegistrationComplete()) {
       CustomerRegistrationScreen(
         cafeConfig = cafeConfig,
@@ -958,7 +1071,7 @@ private fun AuthenticatedCafeShell(
                   onOpenAbout = {
                     pushCustomerNav { it.copy(showAboutDialog = true) }
                   },
-                  onSignOut = { signOutUser(context, scope) },
+                  onSignOut = onSignOut,
                   onBack = { popCustomerNav() },
                 )
 
@@ -1121,6 +1234,7 @@ private fun AuthenticatedCafeShell(
                 cafeConfig = cafeConfig,
                 userProfile = userProfile,
                 couponState = loyaltyCouponState,
+                isClaimingWheel = isClaimingWheel,
                 onSpinPrize = viewModel::claimWheelPrize,
               )
             }

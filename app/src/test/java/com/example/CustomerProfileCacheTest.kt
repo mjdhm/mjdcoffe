@@ -76,4 +76,51 @@ class CustomerProfileCacheTest {
     assertEquals(remoteComplete, (resolved as UiState.Success).data)
     assertFalse(CustomerProfileResolver.needsRemoteSync(remoteComplete, sampleSaved))
   }
+
+  @Test
+  fun cachedRegistrationRoundTripsSpinAndRewardFieldsAndPreservesLastSpinAt() {
+    val spinMs = 1_750_000_123_000L
+    val discountMs = 1_750_000_123_000L
+    val savedWithSpin =
+      sampleSaved.copy(
+        lastSpinAtMs = spinMs,
+        spinCount = 4L,
+        lastFreeDrinkSpinCount = 0L,
+        freeDrinkCredits = 1L,
+        activeDiscountPercent = 25L,
+        discountGrantedAtMs = discountMs,
+        referralDiscountPercent = 15L,
+      )
+
+    val restored = CachedCustomerRegistration.fromJsonString(savedWithSpin.toJsonString())
+    assertEquals(spinMs, restored?.lastSpinAtMs)
+    assertEquals(4L, restored?.spinCount)
+    assertEquals(1L, restored?.freeDrinkCredits)
+    assertEquals(25L, restored?.activeDiscountPercent)
+    assertEquals(discountMs, restored?.discountGrantedAtMs)
+    assertEquals(15L, restored?.referralDiscountPercent)
+
+    val fromLoading = CustomerProfileResolver.resolve(UiState.Loading, restored) as UiState.Success
+    assertEquals(spinMs, fromLoading.data?.lastSpinAt?.toDate()?.time)
+    assertEquals(25L, fromLoading.data?.activeDiscountPercent)
+
+    val fromError = CustomerProfileResolver.resolve(UiState.Error("offline"), restored) as UiState.Success
+    assertEquals(spinMs, fromError.data?.lastSpinAt?.toDate()?.time)
+
+    val remoteMissingSpin =
+      UserProfile(
+        id = "uid_123",
+        userId = "uid_123",
+        fullName = "أحمد المحمد",
+        phone = "0999888777",
+        shopName = "متجر الياسمين",
+        floor = "الثاني",
+        lastSpinAt = null,
+        spinCount = 2L,
+      )
+    val resolvedMissingSpin =
+      CustomerProfileResolver.resolve(UiState.Success(remoteMissingSpin), restored) as UiState.Success
+    assertEquals(spinMs, resolvedMissingSpin.data?.lastSpinAt?.toDate()?.time)
+    assertEquals(4L, resolvedMissingSpin.data?.spinCount)
+  }
 }

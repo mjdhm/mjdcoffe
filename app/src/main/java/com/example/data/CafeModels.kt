@@ -656,27 +656,31 @@ object CafeFormatters {
   private val orderDateFormatter =
     object : ThreadLocal<java.text.SimpleDateFormat>() {
       override fun initialValue(): java.text.SimpleDateFormat =
-        java.text.SimpleDateFormat("d MMM yyyy • hh:mm a", Locale("ar"))
+        java.text.SimpleDateFormat("d MMM yyyy • hh:mm a", Locale.forLanguageTag("ar"))
     }
 
   fun formatOrderDateTime(timestamp: Timestamp?): String {
     val date = timestamp?.toDate() ?: return "قيد التسجيل الآن"
     val formatter =
-      orderDateFormatter.get() ?: java.text.SimpleDateFormat("d MMM yyyy • hh:mm a", Locale("ar"))
+      orderDateFormatter.get()
+        ?: java.text.SimpleDateFormat("d MMM yyyy • hh:mm a", Locale.forLanguageTag("ar"))
     return formatter.format(date)
   }
 
-  fun formatPrice(amount: Double, currencyLabel: String): String {
-    val label = currencyLabel.ifBlank { "ل.س" }
+  fun resolveCurrencyLabel(currencyLabel: String): String =
+    currencyLabel.trim().ifBlank { "ل.س" }
+
+  fun formatPriceNumber(amount: Double): String {
     val rounded = amount.roundToLong()
-    val numberText =
-      if (abs(amount - rounded.toDouble()) < 0.005) {
-        rounded.toString()
-      } else {
-        String.format(Locale.US, "%.2f", amount)
-      }
-    return "$numberText $label"
+    return if (abs(amount - rounded.toDouble()) < 0.005) {
+      rounded.toString()
+    } else {
+      String.format(Locale.US, "%.2f", amount)
+    }
   }
+
+  fun formatPrice(amount: Double, currencyLabel: String): String =
+    "${formatPriceNumber(amount)} ${resolveCurrencyLabel(currencyLabel)}"
 
   fun remainingSpinCooldownMs(
     lastSpinAt: Timestamp?,

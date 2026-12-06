@@ -584,4 +584,16 @@ class UserRequestedFeaturesTest {
     assertFalse(isValidHexColor("#12345"))
     assertFalse(isValidHexColor("GGGGGG"))
   }
+
+  @Test
+  fun currencyLabelAlwaysFallsBackToSyrianPoundAndFormatsCleanly() {
+    assertEquals("ل.س", CafeFormatters.resolveCurrencyLabel(""))
+    assertEquals("ل.س", CafeFormatters.resolveCurrencyLabel("   "))
+    assertEquals("ل.س", CafeFormatters.resolveCurrencyLabel("  ل.س  "))
+    assertEquals("USD", CafeFormatters.resolveCurrencyLabel(" USD "))
+    assertEquals("150", CafeFormatters.formatPriceNumber(150.0))
+    assertEquals("150 ل.س", CafeFormatters.formatPrice(150.0, ""))
+    assertEquals("150 ل.س", CafeFormatters.formatPrice(150.0, "   "))
+    assertEquals("125.50 USD", CafeFormatters.formatPrice(125.5, " USD "))
+  }
 }

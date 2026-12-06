@@ -603,7 +603,11 @@ private fun AdminOrdersTab(
             )
           }
         } else {
-          itemsIndexed(filteredOrders, key = { idx, order -> order.id.ifBlank { "order_$idx" } }) { _, order ->
+          itemsIndexed(
+            filteredOrders,
+            key = { idx, order -> order.id.ifBlank { "order_$idx" } },
+            contentType = { _, _ -> "admin_order_card" },
+          ) { _, order ->
             AdminOrderCard(
               order = order,
               currencyLabel = cafeConfig.currencyLabel,
@@ -962,7 +966,11 @@ private fun AdminCustomersTab(
             }
           }
         } else {
-          itemsIndexed(filteredCustomers, key = { idx, c -> c.userId.ifBlank { "cust_$idx" } }) { _, customer ->
+          itemsIndexed(
+            filteredCustomers,
+            key = { idx, c -> c.userId.ifBlank { "cust_$idx" } },
+            contentType = { _, _ -> "admin_customer_card" },
+          ) { _, customer ->
             val coupon = couponsMap[customer.userId]
             val initials = remember(customer.fullName) { UserProfileLogic.initialsFor(customer.fullName) }
 

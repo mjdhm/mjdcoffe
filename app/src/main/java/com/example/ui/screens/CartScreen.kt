@@ -48,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -119,13 +120,24 @@ fun CartBottomBar(
           )
         }
         Spacer(Modifier.width(8.dp))
-        Text(
-          text = "${CafeFormatters.formatPrice(subtotal, currencyLabel)} • مراجعة",
-          style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-          color = MaterialTheme.colorScheme.onPrimary,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          Text(
+            text = CafeFormatters.formatPriceNumber(subtotal),
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+            color = MaterialTheme.colorScheme.onPrimary,
+            maxLines = 1,
+          )
+          Text(
+            text = "${CafeFormatters.resolveCurrencyLabel(currencyLabel)} • مراجعة",
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+            color = MaterialTheme.colorScheme.onPrimary,
+            maxLines = 1,
+            softWrap = false,
+          )
+        }
       }
     }
   }
@@ -161,12 +173,35 @@ fun CartOrderContent(
   popularItemIds: Set<String> = emptySet(),
   bottomSpacing: Dp = 18.dp,
 ) {
-  var customerName by remember(userProfile) { mutableStateOf(userProfile?.fullName.orEmpty()) }
-  var customerPhone by remember(userProfile) { mutableStateOf(userProfile?.phone.orEmpty()) }
-  var shopName by remember(userProfile) { mutableStateOf(userProfile?.shopName.orEmpty()) }
-  var floor by remember(userProfile) { mutableStateOf(userProfile?.floor.orEmpty()) }
-  var showEditDeliveryDetails by remember(userProfile) {
+  var customerName by remember(userProfile?.userId) { mutableStateOf(userProfile?.fullName.orEmpty()) }
+  var customerPhone by remember(userProfile?.userId) { mutableStateOf(userProfile?.phone.orEmpty()) }
+  var shopName by remember(userProfile?.userId) { mutableStateOf(userProfile?.shopName.orEmpty()) }
+  var floor by remember(userProfile?.userId) { mutableStateOf(userProfile?.floor.orEmpty()) }
+  var showEditDeliveryDetails by remember(userProfile?.userId) {
     mutableStateOf(userProfile?.isRegistrationComplete() != true)
+  }
+  LaunchedEffect(
+    userProfile?.fullName,
+    userProfile?.phone,
+    userProfile?.shopName,
+    userProfile?.floor,
+  ) {
+    val profile = userProfile ?: return@LaunchedEffect
+    if (customerName.isBlank() && profile.fullName.isNotBlank()) {
+      customerName = profile.fullName
+    }
+    if (customerPhone.isBlank() && profile.phone.isNotBlank()) {
+      customerPhone = profile.phone
+    }
+    if (shopName.isBlank() && profile.shopName.isNotBlank()) {
+      shopName = profile.shopName
+    }
+    if (floor.isBlank() && profile.floor.isNotBlank()) {
+      floor = profile.floor
+    }
+    if (profile.isRegistrationComplete()) {
+      showEditDeliveryDetails = false
+    }
   }
   var redeemLoyalty by remember { mutableStateOf(false) }
   var redeemWheelFree by remember { mutableStateOf(false) }

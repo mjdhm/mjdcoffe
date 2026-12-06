@@ -24,6 +24,11 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import kotlin.math.max
 
+class SpinCooldownActiveException(
+  val lastSpinAt: com.google.firebase.Timestamp?,
+  message: String,
+) : IllegalStateException(message)
+
 class CafeRepository(
   private val db: FirebaseFirestore,
   private val auth: FirebaseAuth = Firebase.auth,
@@ -33,6 +38,8 @@ class CafeRepository(
       context.applicationContext.getString(R.string.firestore_database_id)
     )
   )
+
+  fun currentAuthenticatedUid(): String? = auth.currentUser?.uid
 
   private fun requireUserId(): String =
     auth.currentUser?.uid
@@ -221,12 +228,14 @@ class CafeRepository(
     db.collection("CafeConfig").document("main")
       .snapshots()
       .map { snap ->
-        if (snap.exists()) {
-          snap.toObject(CafeConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-            ?: CafeConfig()
-        } else {
-          CafeConfig()
-        }
+        val raw =
+          if (snap.exists()) {
+            snap.toObject(CafeConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+              ?: CafeConfig()
+          } else {
+            CafeConfig()
+          }
+        raw.copy(currencyLabel = CafeFormatters.resolveCurrencyLabel(raw.currencyLabel))
       }
       .flowOn(Dispatchers.Default)
       .distinctUntilChanged()
@@ -241,12 +250,14 @@ class CafeRepository(
       db.collection("CafeConfig").document("main")
         .snapshots()
         .map { snap ->
-          if (snap.exists()) {
-            snap.toObject(CafeConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-              ?: CafeConfig()
-          } else {
-            CafeConfig()
-          }
+          val raw =
+            if (snap.exists()) {
+              snap.toObject(CafeConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                ?: CafeConfig()
+            } else {
+              CafeConfig()
+            }
+          raw.copy(currencyLabel = CafeFormatters.resolveCurrencyLabel(raw.currencyLabel))
         }
         .flowOn(Dispatchers.Default)
         .distinctUntilChanged()
@@ -988,45 +999,76 @@ class CafeRepository(
     }
   }
 
-  suspend fun claimWheelReward(userProfile: UserProfile, prize: WheelPrize): Result<Unit> {
+  suspend fun claimWheelReward(userProfile: UserProfile, prize: WheelPrize): Result<UserProfile> {
     var path = "Users/${userProfile.userId}"
     return try {
       val uid = requireUserId()
       check(uid == userProfile.userId)
-      if (!CafeFormatters.isSpinAvailable(userProfile.lastSpinAt)) {
+      val userRef = db.collection("Users").document(uid)
+      path = userRef.path
+      val snap = userRef.get().await()
+      val serverProfile =
+        if (snap.exists()) {
+          snap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            ?: userProfile
+        } else {
+          userProfile
+        }
+
+      if (!CafeFormatters.isSpinAvailable(serverProfile.lastSpinAt)) {
         val remaining =
           CafeFormatters.formatRemainingDurationAr(
-            CafeFormatters.remainingSpinCooldownMs(userProfile.lastSpinAt)
+            CafeFormatters.remainingSpinCooldownMs(serverProfile.lastSpinAt)
           )
         return Result.failure(
-          IllegalStateException("يحق لك لف الدولاب مرة واحدة كل 24 ساعة. متبقي: $remaining")
+          SpinCooldownActiveException(
+            lastSpinAt = serverProfile.lastSpinAt,
+            message = "يحق لك لف الدولاب مرة واحدة كل 24 ساعة. متبقي: $remaining",
+          )
         )
       }
 
-      val userRef = db.collection("Users").document(uid)
-      path = userRef.path
-      val nextSpinCount = userProfile.spinCount.coerceAtLeast(0L) + 1L
+      val nextSpinCount = serverProfile.spinCount.coerceAtLeast(0L) + 1L
       val updates = mutableMapOf<String, Any>(
         "lastSpinAt" to FieldValue.serverTimestamp(),
         "spinCount" to nextSpinCount,
         "updatedAt" to FieldValue.serverTimestamp(),
       )
+      var updatedDiscount = serverProfile.activeDiscountPercent
+      var updatedGrantedAt = serverProfile.discountGrantedAt
+      var updatedCredits = serverProfile.freeDrinkCredits
+      var updatedLastFreeSpin = serverProfile.lastFreeDrinkSpinCount
+
       if (prize.type == "DISCOUNT") {
-        updates["activeDiscountPercent"] = prize.value.coerceIn(1L, 50L)
+        updatedDiscount = prize.value.coerceIn(1L, 50L)
+        updatedGrantedAt = com.google.firebase.Timestamp.now()
+        updates["activeDiscountPercent"] = updatedDiscount
         updates["discountGrantedAt"] = FieldValue.serverTimestamp()
       } else {
-        // Clear any expired discount; keep non-expired discount intact
-        if (CafeFormatters.isDiscountExpired(userProfile)) {
+        if (CafeFormatters.isDiscountExpired(serverProfile)) {
+          updatedDiscount = 0L
           updates["activeDiscountPercent"] = 0L
         }
         if (prize.type == "FREE_DRINK") {
-          updates["freeDrinkCredits"] = userProfile.freeDrinkCredits + 1L
+          updatedCredits = serverProfile.freeDrinkCredits + 1L
+          updatedLastFreeSpin = nextSpinCount
+          updates["freeDrinkCredits"] = updatedCredits
           updates["lastFreeDrinkSpinCount"] = nextSpinCount
         }
       }
 
       userRef.update(updates).await()
-      Result.success(Unit)
+      val claimedAt = com.google.firebase.Timestamp.now()
+      Result.success(
+        serverProfile.copy(
+          lastSpinAt = claimedAt,
+          spinCount = nextSpinCount,
+          lastFreeDrinkSpinCount = updatedLastFreeSpin,
+          freeDrinkCredits = updatedCredits,
+          activeDiscountPercent = updatedDiscount,
+          discountGrantedAt = updatedGrantedAt,
+        )
+      )
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {

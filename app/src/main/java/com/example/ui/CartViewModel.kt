@@ -37,7 +37,7 @@ class CartViewModel(
       .map { entries -> entries.sumOf { it.quantity } }
       .stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000L),
+        started = SharingStarted.WhileSubscribed(stopTimeoutMillis = 0L, replayExpirationMillis = 0L),
         initialValue = 0,
       )
 
@@ -46,7 +46,7 @@ class CartViewModel(
       .map { entries -> calculateSubtotal(entries) }
       .stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000L),
+        started = SharingStarted.WhileSubscribed(stopTimeoutMillis = 0L, replayExpirationMillis = 0L),
         initialValue = 0.0,
       )
 

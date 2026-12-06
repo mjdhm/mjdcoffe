@@ -201,7 +201,7 @@ fun AdminMenuTab(
                 ),
             )
           }
-          items(effectiveCategories, key = { it.id }) { cat ->
+          items(effectiveCategories, key = { it.id }, contentType = { "admin_cat_chip" }) { cat ->
             val count = rawItems.count { it.category.trim().equals(cat.name.trim(), ignoreCase = true) }
             FilterChip(
               selected = selectedCategoryFilter.equals(cat.name, ignoreCase = true),
@@ -252,7 +252,7 @@ fun AdminMenuTab(
           }
         }
       } else {
-        items(filteredItems, key = { it.id }) { item ->
+        items(filteredItems, key = { it.id }, contentType = { "admin_menu_item" }) { item ->
           Card(
             shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),

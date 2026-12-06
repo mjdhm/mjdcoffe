@@ -31,6 +31,7 @@ fun LoyaltyAndWheelScreen(
   cafeConfig: CafeConfig,
   userProfile: UserProfile?,
   couponState: UiState<LoyaltyCoupon?>,
+  isClaimingWheel: Boolean = false,
   onSpinPrize: (WheelPrize) -> Unit,
 ) {
   val coupon = (couponState as? UiState.Success)?.data
@@ -40,7 +41,7 @@ fun LoyaltyAndWheelScreen(
     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 84.dp),
     verticalArrangement = Arrangement.spacedBy(18.dp),
   ) {
-    item {
+    item(key = "rewards_hero", contentType = "rewards_hero") {
       Card(
         shape = RoundedCornerShape(22.dp),
         modifier = Modifier.fillMaxWidth(),
@@ -84,13 +85,14 @@ fun LoyaltyAndWheelScreen(
 
     // Customizable Spin the Wheel component backed by CafeConfig in Firestore
     if (cafeConfig.wheelFeatureEnabled && cafeConfig.wheelPrizes.isNotEmpty()) {
-      item {
+      item(key = "spin_wheel_section", contentType = "spin_wheel") {
         SpinWheelCard(
           prizes = cafeConfig.wheelPrizes,
           lastSpinAt = userProfile?.lastSpinAt,
           userId = userProfile?.userId.orEmpty(),
           spinCount = userProfile?.spinCount ?: 0L,
           lastFreeDrinkSpinCount = userProfile?.lastFreeDrinkSpinCount ?: 0L,
+          isClaiming = isClaimingWheel,
           onPrizeWon = onSpinPrize,
         )
       }

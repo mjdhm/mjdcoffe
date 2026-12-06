@@ -107,9 +107,10 @@ fun CustomerOrdersScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
           ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-              if (!profile?.avatarImageUrl.isNullOrBlank()) {
+              val avatarKey = profile?.avatarImageUrl
+              if (!avatarKey.isNullOrBlank()) {
                 CafeImage(
-                  imageKey = profile!!.avatarImageUrl,
+                  imageKey = avatarKey,
                   contentDescription = profile.fullName,
                   targetSizePx = 200,
                   modifier = Modifier.size(46.dp).clip(CircleShape),
@@ -271,7 +272,7 @@ fun CustomerOrdersScreen(
             }
           }
         } else {
-          items(orders, key = { it.id }) { order ->
+          items(orders, key = { it.id }, contentType = { "customer_order_card" }) { order ->
             val status = OrderStatus.fromRaw(order.status)
             val payStatus = PaymentStatus.fromRaw(order.paymentStatus)
             Card(

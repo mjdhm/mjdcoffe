@@ -145,7 +145,7 @@ fun NotificationsScreen(
       }
       userRequestedPermission = false
     }
-  val dateFormat = remember { SimpleDateFormat("d MMM، h:mm a", Locale("ar")) }
+  val dateFormat = remember { SimpleDateFormat("d MMM، h:mm a", Locale.forLanguageTag("ar")) }
 
   LazyColumn(
     modifier = Modifier.fillMaxSize().testTag("notifications_screen"),
@@ -316,7 +316,7 @@ fun NotificationsScreen(
             )
           }
 
-          items(list, key = { it.id }) { notif ->
+          items(list, key = { it.id }, contentType = { "notification_card" }) { notif ->
             val notifType = NotificationType.fromRaw(notif.type)
             val notifIcon =
               when (notifType) {

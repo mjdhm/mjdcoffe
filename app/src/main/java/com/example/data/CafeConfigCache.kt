@@ -173,7 +173,7 @@ class CafeConfigCache(context: Context) {
         referralEnabled = bool("referralEnabled", defaults.referralEnabled),
         referralRewardType = str("referralRewardType", defaults.referralRewardType),
         referralDiscountPercent = ((json["referralDiscountPercent"] as? Number)?.toLong() ?: defaults.referralDiscountPercent).coerceIn(1L, 50L),
-        currencyLabel = str("currencyLabel", defaults.currencyLabel),
+        currencyLabel = str("currencyLabel", defaults.currencyLabel).trim().ifBlank { defaults.currencyLabel },
         statusNoticeVisible = bool("statusNoticeVisible", defaults.statusNoticeVisible),
         workingHoursVisible = bool("workingHoursVisible", defaults.workingHoursVisible),
         workingHoursText = str("workingHoursText", defaults.workingHoursText),

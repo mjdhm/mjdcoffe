@@ -495,6 +495,24 @@ test("Users & Orders: mandatory shopName/floor updates and 24h spin cooldown", a
       updatedAt: pastDate(100),
     })
   );
+
+  // Even if admin granted >50% promo discount earlier, subsequent spin after 24h keeping activeDiscountPercent unchanged succeeds
+  await assertSucceeds(
+    adminDb.collection("Users").doc(ALICE_UID).update({
+      activeDiscountPercent: 60,
+      lastSpinAt: new Date(Date.now() - 25 * 60 * 60 * 1000),
+      spinCount: 2,
+      updatedAt: pastDate(90),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("Users").doc(ALICE_UID).update({
+      lastSpinAt: pastDate(50),
+      spinCount: 3,
+      activeDiscountPercent: 60,
+      updatedAt: pastDate(50),
+    })
+  );
 });
 
 test("Profile avatar, Forest/Sage theme + promoAds config, cancellation ADMIN alert, and notification delete", async () => {

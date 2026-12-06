@@ -140,6 +140,7 @@ fun SpinWheelCard(
   userId: String = "",
   spinCount: Long = 0L,
   lastFreeDrinkSpinCount: Long = 0L,
+  isClaiming: Boolean = false,
   onPrizeWon: (WheelPrize) -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -147,17 +148,40 @@ fun SpinWheelCard(
   val rotation = remember { Animatable(0f) }
   var isSpinning by remember { mutableStateOf(false) }
   var lastResult by remember { mutableStateOf<WheelPrize?>(null) }
+  var localLockedSpinAt by remember(userId) { mutableStateOf<Timestamp?>(null) }
+  var previousRemoteSpinMs by remember(userId) { mutableLongStateOf(lastSpinAt?.toDate()?.time ?: 0L) }
   var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
   LaunchedEffect(lastSpinAt) {
+    val remoteMs = lastSpinAt?.toDate()?.time ?: 0L
+    if (remoteMs != previousRemoteSpinMs) {
+      previousRemoteSpinMs = remoteMs
+      localLockedSpinAt = null
+    }
+  }
+
+  val effectiveLastSpinAt =
+    remember(lastSpinAt, localLockedSpinAt) {
+      val remoteMs = lastSpinAt?.toDate()?.time ?: 0L
+      val localMs = localLockedSpinAt?.toDate()?.time ?: 0L
+      when {
+        localMs > remoteMs -> localLockedSpinAt
+        else -> lastSpinAt
+      }
+    }
+
+  LaunchedEffect(effectiveLastSpinAt) {
     nowMs = System.currentTimeMillis()
-    while (CafeFormatters.remainingSpinCooldownMs(lastSpinAt, nowMs) > 0L) {
-      delay(30_000L)
+    while (true) {
+      val rem = CafeFormatters.remainingSpinCooldownMs(effectiveLastSpinAt, nowMs)
+      if (rem <= 0L) break
+      val stepDelay = if (rem <= 60_000L) 1_000L else minOf(30_000L, rem - 60_000L).coerceAtLeast(1_000L)
+      delay(stepDelay)
       nowMs = System.currentTimeMillis()
     }
   }
 
-  val remainingCooldownMs = CafeFormatters.remainingSpinCooldownMs(lastSpinAt, nowMs)
+  val remainingCooldownMs = CafeFormatters.remainingSpinCooldownMs(effectiveLastSpinAt, nowMs)
   val canSpinNow = remainingCooldownMs == 0L
   val spinsInCycle = (spinCount.coerceAtLeast(0L) - lastFreeDrinkSpinCount.coerceIn(0L, spinCount.coerceAtLeast(0L)))
 
@@ -273,34 +297,39 @@ fun SpinWheelCard(
 
       Button(
         onClick = {
-          if (isSpinning || prizes.isEmpty() || !canSpinNow) return@Button
+          if (isSpinning || isClaiming || prizes.isEmpty() || !canSpinNow) return@Button
           isSpinning = true
           scope.launch {
-            val chosenIdx =
-              SpinWheelSelectionLogic.selectPrizeIndex(
-                prizes = prizes,
-                userId = userId,
-                currentSpinCount = spinCount,
-                lastFreeDrinkSpinCount = lastFreeDrinkSpinCount,
+            try {
+              val chosenIdx =
+                SpinWheelSelectionLogic.selectPrizeIndex(
+                  prizes = prizes,
+                  userId = userId,
+                  currentSpinCount = spinCount,
+                  lastFreeDrinkSpinCount = lastFreeDrinkSpinCount,
+                )
+              val targetRotation =
+                SpinWheelMath.computeTargetRotation(
+                  currentRotation = rotation.value,
+                  chosenIndex = chosenIdx,
+                  segmentCount = prizes.size,
+                )
+              rotation.animateTo(
+                targetValue = targetRotation,
+                animationSpec = tween(durationMillis = 3400, easing = FastOutSlowInEasing),
               )
-            val targetRotation =
-              SpinWheelMath.computeTargetRotation(
-                currentRotation = rotation.value,
-                chosenIndex = chosenIdx,
-                segmentCount = prizes.size,
-              )
-            rotation.animateTo(
-              targetValue = targetRotation,
-              animationSpec = tween(durationMillis = 3400, easing = FastOutSlowInEasing),
-            )
-            val won = prizes[chosenIdx]
-            lastResult = won
-            isSpinning = false
-            nowMs = System.currentTimeMillis()
-            onPrizeWon(won)
+              val won = prizes[chosenIdx]
+              val spunAt = Timestamp.now()
+              lastResult = won
+              localLockedSpinAt = spunAt
+              nowMs = spunAt.toDate().time
+              onPrizeWon(won)
+            } finally {
+              isSpinning = false
+            }
           }
         },
-        enabled = !isSpinning && prizes.isNotEmpty() && canSpinNow,
+        enabled = !isSpinning && !isClaiming && prizes.isNotEmpty() && canSpinNow,
         shape = RoundedCornerShape(16.dp),
         modifier =
           Modifier.fillMaxWidth()
@@ -311,7 +340,7 @@ fun SpinWheelCard(
         Text(
           text =
             when {
-              isSpinning -> "جاري تدوير الدولاب..."
+              isSpinning || isClaiming -> "جاري تدوير الدولاب..."
               !canSpinNow -> "تم استخدام لفة اليوم (كل 24 ساعة)"
               else -> "لف الدولاب الآن"
             },
