@@ -16,7 +16,7 @@ android {
     applicationId = "com.aistudio.roastorder.kqmxpz"
     minSdk = 24
     targetSdk = 36
-    versionCode = 6.1
+    versionCode = 7
     versionName = "6.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
