@@ -216,30 +216,33 @@ private fun LoyaltyGoalProgressCard(
   coupon: LoyaltyCoupon,
   metrics: LoyaltyProgressMetrics,
 ) {
-  val animatedProgress by
+  val animatedProgressState =
     animateFloatAsState(
       targetValue = metrics.progressFraction,
       animationSpec = tween(durationMillis = 550),
       label = "loyalty_progress_anim",
     )
+  val primaryColor = MaterialTheme.colorScheme.primary
+  val cardBrush =
+    androidx.compose.runtime.remember(primaryColor) {
+      Brush.linearGradient(
+        colors = listOf(
+          primaryColor,
+          primaryColor.copy(alpha = 0.85f),
+        )
+      )
+    }
 
   Card(
     shape = RoundedCornerShape(24.dp),
-    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primary),
+    colors = CardDefaults.cardColors(containerColor = primaryColor),
     elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
     modifier = Modifier.fillMaxWidth().testTag("loyalty_coupon_card"),
   ) {
     Column(
       modifier =
         Modifier.fillMaxWidth()
-          .background(
-            Brush.linearGradient(
-              colors = listOf(
-                MaterialTheme.colorScheme.primary,
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
-              )
-            )
-          )
+          .background(cardBrush)
           .padding(20.dp)
     ) {
       Row(
@@ -282,7 +285,7 @@ private fun LoyaltyGoalProgressCard(
       Spacer(Modifier.height(14.dp))
 
       LinearProgressIndicator(
-        progress = { animatedProgress },
+        progress = { animatedProgressState.value },
         color = MaterialTheme.colorScheme.secondary,
         trackColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.22f),
         strokeCap = StrokeCap.Round,
@@ -295,7 +298,7 @@ private fun LoyaltyGoalProgressCard(
 
       Spacer(Modifier.height(16.dp))
 
-      val rows = (0 until metrics.target).chunked(5)
+      val rows = androidx.compose.runtime.remember(metrics.target) { (0 until metrics.target).chunked(5) }
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         rows.forEach { rowIndices ->
           Row(

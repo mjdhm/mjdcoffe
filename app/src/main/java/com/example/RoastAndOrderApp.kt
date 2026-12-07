@@ -118,8 +118,6 @@ class RoastAndOrderApp : Application(), ImageLoaderFactory {
         }
       }
 
-      runCatching { appCtx.imageLoader }
-
       val initAuth = authOverride ?: Firebase.auth
       val databaseId = appCtx.getString(R.string.firestore_database_id)
       val initDb = FirebaseFirestore.getInstance(databaseId)
@@ -147,6 +145,7 @@ class RoastAndOrderApp : Application(), ImageLoaderFactory {
       menuItems: List<MenuItem>,
     ) {
       CoroutineScope(Dispatchers.Default).launch {
+        runCatching { appCtx.imageLoader }
         val keys = buildList {
           add(config.bannerImageKey)
           add(config.startHeroImageKey)

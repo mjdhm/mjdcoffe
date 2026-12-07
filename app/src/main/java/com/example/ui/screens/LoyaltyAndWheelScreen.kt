@@ -69,14 +69,14 @@ fun LoyaltyAndWheelScreen(
       }
     }
 
-    item {
+    item(key = "rewards_wallet_header", contentType = "rewards_wallet") {
       RewardsWalletHeaderCard(
         coupon = coupon,
         userProfile = userProfile,
       )
     }
 
-    item {
+    item(key = "loyalty_program_section", contentType = "loyalty_section") {
       LoyaltyProgramSection(
         cafeConfig = cafeConfig,
         couponState = couponState,

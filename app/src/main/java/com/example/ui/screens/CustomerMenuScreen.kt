@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.border
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -61,6 +63,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -93,6 +96,7 @@ import com.example.data.QuickDrinkRecommendation
 import com.example.data.UiState
 import com.example.data.UserProfile
 import com.example.ui.components.CafeClosedStatusBanner
+import kotlinx.coroutines.delay
 import com.example.ui.components.CafeImage
 import com.example.ui.components.CafeStatusPill
 import com.example.ui.components.CafeWorkingHoursPill
@@ -685,6 +689,31 @@ private fun WidePromoAdsSection(
 ) {
   val pagerState = rememberPagerState(pageCount = { ads.size })
 
+  LaunchedEffect(ads.size, pagerState.isScrollInProgress) {
+    if (ads.size > 1 && !pagerState.isScrollInProgress) {
+      while (true) {
+        delay(3500L)
+        if (ads.size > 1) {
+          val nextPage = (pagerState.currentPage + 1) % ads.size
+          pagerState.animateScrollToPage(
+            page = nextPage,
+            animationSpec = tween(durationMillis = 520),
+          )
+        }
+      }
+    }
+  }
+
+  val primaryContainer = MaterialTheme.colorScheme.primaryContainer
+  val secondaryContainer = MaterialTheme.colorScheme.secondaryContainer
+  val promoBrush =
+    remember(primaryContainer, secondaryContainer) {
+      Brush.horizontalGradient(listOf(primaryContainer, secondaryContainer))
+    }
+  val cardShape = remember { RoundedCornerShape(22.dp) }
+  val imageShape = remember { RoundedCornerShape(16.dp) }
+  val pillShape = remember { RoundedCornerShape(999.dp) }
+
   Column(
     modifier = Modifier.fillMaxWidth().testTag("wide_promo_ads_section"),
     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -704,19 +733,13 @@ private fun WidePromoAdsSection(
           PromoLinkType.EXTERNAL_URL -> "افتح الرابط"
           PromoLinkType.NONE -> ""
         }
-      val primaryContainer = MaterialTheme.colorScheme.primaryContainer
-      val secondaryContainer = MaterialTheme.colorScheme.secondaryContainer
-      val promoBrush =
-        remember(primaryContainer, secondaryContainer) {
-          Brush.horizontalGradient(listOf(primaryContainer, secondaryContainer))
-        }
       Card(
-        shape = RoundedCornerShape(22.dp),
+        shape = cardShape,
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         modifier =
           Modifier.fillMaxWidth()
             .heightIn(min = 148.dp)
-            .clip(RoundedCornerShape(22.dp))
+            .clip(cardShape)
             .then(
               if (isClickable) Modifier.clickable { onPromoAdClick(ad) }
               else Modifier
@@ -740,7 +763,7 @@ private fun WidePromoAdsSection(
               targetSizePx = 360,
               modifier =
                 Modifier.size(width = 104.dp, height = 116.dp)
-                  .clip(RoundedCornerShape(16.dp)),
+                  .clip(imageShape),
             )
 
             Column(
@@ -749,7 +772,7 @@ private fun WidePromoAdsSection(
             ) {
               if (ad.discountBadge.isNotBlank()) {
                 Surface(
-                  shape = RoundedCornerShape(999.dp),
+                  shape = pillShape,
                   color = MaterialTheme.colorScheme.primary,
                 ) {
                   Row(
@@ -819,17 +842,24 @@ private fun WidePromoAdsSection(
     }
 
     if (ads.size > 1) {
+      val currentPage = pagerState.currentPage
       Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
       ) {
         repeat(ads.size) { index ->
-          val active = pagerState.currentPage == index
+          val active = currentPage == index
+          val dotWidth by
+            animateDpAsState(
+              targetValue = if (active) 18.dp else 7.dp,
+              animationSpec = tween(durationMillis = 220),
+              label = "promo_dot_width",
+            )
           Box(
             modifier =
               Modifier.padding(horizontal = 3.dp)
-                .size(width = if (active) 18.dp else 7.dp, height = 7.dp)
+                .size(width = dotWidth, height = 7.dp)
                 .clip(CircleShape)
                 .background(
                   if (active) MaterialTheme.colorScheme.primary

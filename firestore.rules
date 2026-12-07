@@ -71,11 +71,11 @@ service cloud.firestore {
       return data.userId is string && isValidId(data.userId) &&
              data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 80 &&
              data.phone is string && data.phone.size() <= 24 &&
-             (!('shopName' in data) || (data.shopName is string && data.shopName.size() <= 80)) &&
-             (!('floor' in data) || (data.floor is string && data.floor.size() <= 40)) &&
-             (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
-             (!('avatarImageUrl' in data) || (data.avatarImageUrl is string && data.avatarImageUrl.size() <= 350000)) &&
-             (!('fcmToken' in data) || (data.fcmToken is string && data.fcmToken.size() <= 512)) &&
+             (!('shopName' in data) || data.shopName == null || (data.shopName is string && data.shopName.size() <= 80)) &&
+             (!('floor' in data) || data.floor == null || (data.floor is string && data.floor.size() <= 40)) &&
+             (!('email' in data) || data.email == null || (data.email is string && data.email.size() <= 120)) &&
+             (!('avatarImageUrl' in data) || data.avatarImageUrl == null || (data.avatarImageUrl is string && data.avatarImageUrl.size() <= 350000)) &&
+             (!('fcmToken' in data) || data.fcmToken == null || (data.fcmToken is string && data.fcmToken.size() <= 512)) &&
              data.balance is number && data.balance >= -1000000 && data.balance <= 1000000 &&
              data.outstandingDues is number && data.outstandingDues >= 0 && data.outstandingDues <= 1000000 &&
              data.accountStatus is string && isValidAccountStatus(data.accountStatus) &&
@@ -83,20 +83,20 @@ service cloud.firestore {
              data.completedOrders is int && data.completedOrders >= 0 && data.completedOrders <= 1000000 &&
              data.recentOrderIds is list && data.recentOrderIds.size() <= 20 &&
              (data.recentOrderIds.size() == 0 || data.recentOrderIds[0] is string) &&
-             (!('lastOrderId' in data) || (data.lastOrderId is string && data.lastOrderId.size() <= 128)) &&
-             (!('lastOrderStatus' in data) || (data.lastOrderStatus is string && isValidOrderStatus(data.lastOrderStatus))) &&
-             (!('lastSpinAt' in data) || (data.lastSpinAt is timestamp && data.lastSpinAt <= request.time)) &&
-             (!('spinCount' in data) || (data.spinCount is int && data.spinCount >= 0 && data.spinCount <= 1000000)) &&
-             (!('lastFreeDrinkSpinCount' in data) || (data.lastFreeDrinkSpinCount is int && data.lastFreeDrinkSpinCount >= 0 && data.lastFreeDrinkSpinCount <= 1000000)) &&
-             (!('discountGrantedAt' in data) || (data.discountGrantedAt is timestamp && data.discountGrantedAt <= request.time)) &&
+             (!('lastOrderId' in data) || data.lastOrderId == null || (data.lastOrderId is string && data.lastOrderId.size() <= 128)) &&
+             (!('lastOrderStatus' in data) || data.lastOrderStatus == null || (data.lastOrderStatus is string && isValidOrderStatus(data.lastOrderStatus))) &&
+             (!('lastSpinAt' in data) || data.lastSpinAt == null || (data.lastSpinAt is timestamp && data.lastSpinAt <= request.time)) &&
+             (!('spinCount' in data) || data.spinCount == null || (data.spinCount is int && data.spinCount >= 0 && data.spinCount <= 1000000)) &&
+             (!('lastFreeDrinkSpinCount' in data) || data.lastFreeDrinkSpinCount == null || (data.lastFreeDrinkSpinCount is int && data.lastFreeDrinkSpinCount >= 0 && data.lastFreeDrinkSpinCount <= 1000000)) &&
+             (!('discountGrantedAt' in data) || data.discountGrantedAt == null || (data.discountGrantedAt is timestamp && data.discountGrantedAt <= request.time)) &&
              data.activeDiscountPercent is int && data.activeDiscountPercent >= 0 && data.activeDiscountPercent <= 100 &&
-             (!('referralDiscountPercent' in data) || (data.referralDiscountPercent is int && data.referralDiscountPercent >= 0 && data.referralDiscountPercent <= 100)) &&
+             (!('referralDiscountPercent' in data) || data.referralDiscountPercent == null || (data.referralDiscountPercent is int && data.referralDiscountPercent >= 0 && data.referralDiscountPercent <= 100)) &&
              data.freeDrinkCredits is int && data.freeDrinkCredits >= 0 && data.freeDrinkCredits <= 100 &&
-             (!('referralCode' in data) || (data.referralCode is string && (data.referralCode == '' || isValidReferralCodeId(data.referralCode)))) &&
-             (!('referredByCode' in data) || (data.referredByCode is string && data.referredByCode.size() <= 16)) &&
-             (!('referredByUserId' in data) || (data.referredByUserId is string && data.referredByUserId.size() <= 128)) &&
-             (!('customFieldValues' in data) || (data.customFieldValues is map && data.customFieldValues.size() <= 20)) &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
+             (!('referralCode' in data) || data.referralCode == null || (data.referralCode is string && (data.referralCode == '' || isValidReferralCodeId(data.referralCode)))) &&
+             (!('referredByCode' in data) || data.referredByCode == null || (data.referredByCode is string && data.referredByCode.size() <= 16)) &&
+             (!('referredByUserId' in data) || data.referredByUserId == null || (data.referredByUserId is string && data.referredByUserId.size() <= 128)) &&
+             (!('customFieldValues' in data) || data.customFieldValues == null || (data.customFieldValues is map && data.customFieldValues.size() <= 20)) &&
+             (!('createdAt' in data) || data.createdAt == null || (data.createdAt is timestamp && data.createdAt <= request.time)) &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
@@ -116,6 +116,12 @@ service cloud.firestore {
              data.paymentStatus is string && isValidPaymentStatus(data.paymentStatus) &&
              data.usedFreeDrink is bool &&
              data.statusNote is string && data.statusNote.size() <= 200 &&
+             (!('appliedWheelDiscountPercent' in data) || (data.appliedWheelDiscountPercent is int && data.appliedWheelDiscountPercent >= 0 && data.appliedWheelDiscountPercent <= 100)) &&
+             (!('appliedWheelDiscountGrantedAt' in data) || data.appliedWheelDiscountGrantedAt == null || data.appliedWheelDiscountGrantedAt is timestamp) &&
+             (!('appliedReferralDiscountPercent' in data) || (data.appliedReferralDiscountPercent is int && data.appliedReferralDiscountPercent >= 0 && data.appliedReferralDiscountPercent <= 100)) &&
+             (!('usedWheelFreeDrink' in data) || data.usedWheelFreeDrink is bool) &&
+             (!('usedLoyaltyFreeDrink' in data) || data.usedLoyaltyFreeDrink is bool) &&
+             (!('rewardsRestoredOnCancel' in data) || data.rewardsRestoredOnCancel is bool) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -255,6 +261,8 @@ service cloud.firestore {
                          'lastFreeDrinkSpinCount', 'discountGrantedAt', 'activeDiscountPercent', 'referralDiscountPercent', 'freeDrinkCredits',
                          'referralCode', 'referredByCode', 'referredByUserId', 'customFieldValues', 'createdAt', 'updatedAt'
                        ]) &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
                        isValidUser(incoming()) && (
                          isAdmin() ||
                          (
@@ -279,7 +287,7 @@ service cloud.firestore {
       allow update: if isValidId(userId) &&
                        isSignedIn() &&
                        incoming().userId == existing().userId &&
-                       incoming().createdAt == existing().createdAt &&
+                       (!('createdAt' in existing()) || existing().createdAt == null || incoming().createdAt == existing().createdAt) &&
                        isValidUser(incoming()) &&
                        canUpdateUserWithDiff(userId, incoming().diff(existing()).affectedKeys());
 
@@ -300,11 +308,11 @@ service cloud.firestore {
             'fullName', 'phone', 'shopName', 'floor', 'email', 'avatarImageUrl', 'fcmToken',
             'customFieldValues', 'referralCode', 'updatedAt'
           ]) &&
-          (!('referralCode' in incoming()) || !('referralCode' in existing()) || existing().referralCode == '' || incoming().referralCode == existing().referralCode)
+          (!('referralCode' in incoming()) || !('referralCode' in existing()) || existing().referralCode == null || existing().referralCode == '' || incoming().referralCode == existing().referralCode)
         ) ||
         (
           affected.hasOnly(['referredByCode', 'referredByUserId', 'updatedAt']) &&
-          (!('referredByUserId' in existing()) || existing().referredByUserId == '') &&
+          (!('referredByUserId' in existing()) || existing().referredByUserId == null || existing().referredByUserId == '') &&
           incoming().referredByUserId is string &&
           incoming().referredByUserId.size() >= 1 &&
           incoming().referredByUserId != userId &&
@@ -327,20 +335,20 @@ service cloud.firestore {
           incoming().freeDrinkCredits <= existing().freeDrinkCredits &&
           incoming().activeDiscountPercent <= existing().activeDiscountPercent &&
           (!('referralDiscountPercent' in incoming()) ||
-            (!('referralDiscountPercent' in existing()) && incoming().referralDiscountPercent == 0) ||
-            ('referralDiscountPercent' in existing() && incoming().referralDiscountPercent <= existing().referralDiscountPercent))
+            ((!('referralDiscountPercent' in existing()) || existing().referralDiscountPercent == null) && incoming().referralDiscountPercent == 0) ||
+            ('referralDiscountPercent' in existing() && existing().referralDiscountPercent is int && incoming().referralDiscountPercent <= existing().referralDiscountPercent))
         ) ||
         (
           affected.hasOnly([
             'lastSpinAt', 'spinCount', 'lastFreeDrinkSpinCount',
             'discountGrantedAt', 'activeDiscountPercent', 'freeDrinkCredits', 'updatedAt'
           ]) &&
-          (!('lastSpinAt' in existing()) || request.time >= existing().lastSpinAt + duration.value(24, 'h')) &&
+          (!('lastSpinAt' in existing()) || existing().lastSpinAt == null || request.time >= existing().lastSpinAt + duration.value(24, 'h')) &&
           (incoming().activeDiscountPercent <= 50 || incoming().activeDiscountPercent == existing().activeDiscountPercent) &&
           (
             !('spinCount' in incoming()) ||
-            (!('spinCount' in existing()) && incoming().spinCount == 1) ||
-            ('spinCount' in existing() && incoming().spinCount == existing().spinCount + 1)
+            ((!('spinCount' in existing()) || existing().spinCount == null) && incoming().spinCount == 1) ||
+            ('spinCount' in existing() && existing().spinCount is int && incoming().spinCount == existing().spinCount + 1)
           ) &&
           (
             incoming().freeDrinkCredits <= existing().freeDrinkCredits ||
@@ -350,8 +358,8 @@ service cloud.firestore {
               'lastFreeDrinkSpinCount' in incoming() &&
               incoming().lastFreeDrinkSpinCount == incoming().spinCount &&
               (
-                (!('lastFreeDrinkSpinCount' in existing()) && incoming().spinCount >= 10) ||
-                ('lastFreeDrinkSpinCount' in existing() && (incoming().spinCount - existing().lastFreeDrinkSpinCount) >= 10)
+                ((!('lastFreeDrinkSpinCount' in existing()) || existing().lastFreeDrinkSpinCount == null) && incoming().spinCount >= 10) ||
+                ('lastFreeDrinkSpinCount' in existing() && existing().lastFreeDrinkSpinCount is int && (incoming().spinCount - existing().lastFreeDrinkSpinCount) >= 10)
               )
             )
           )
@@ -397,8 +405,12 @@ service cloud.firestore {
                          'userId', 'customerName', 'customerPhone', 'shopName', 'floor',
                          'items', 'itemsSummary', 'subtotal', 'discountAmount', 'totalAmount',
                          'note', 'status', 'paymentStatus', 'usedFreeDrink', 'statusNote',
+                         'appliedWheelDiscountPercent', 'appliedWheelDiscountGrantedAt',
+                         'appliedReferralDiscountPercent', 'usedWheelFreeDrink',
+                         'usedLoyaltyFreeDrink', 'rewardsRestoredOnCancel',
                          'createdAt', 'updatedAt'
                        ]) &&
+                       (!('rewardsRestoredOnCancel' in incoming()) || incoming().rewardsRestoredOnCancel == false) &&
                        isValidOrder(incoming()) &&
                        exists(/databases/$(database)/documents/Users/$(request.auth.uid));
 
@@ -408,7 +420,7 @@ service cloud.firestore {
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt && (
                          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
-                           'status', 'paymentStatus', 'statusNote', 'updatedAt'
+                           'status', 'paymentStatus', 'statusNote', 'rewardsRestoredOnCancel', 'updatedAt'
                          ])) ||
                          (
                            existing().userId == request.auth.uid &&

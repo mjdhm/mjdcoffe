@@ -69,12 +69,11 @@ import androidx.core.app.ActivityCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.data.CafeFormatters
 import com.example.data.CafeNotification
 import com.example.data.NotificationType
 import com.example.data.UiState
 import com.example.notifications.CafeNotificationHelper
-import java.text.SimpleDateFormat
-import java.util.Locale
 
 internal tailrec fun Context.findActivity(): Activity? =
   when (this) {
@@ -145,7 +144,6 @@ fun NotificationsScreen(
       }
       userRequestedPermission = false
     }
-  val dateFormat = remember { SimpleDateFormat("d MMM، h:mm a", Locale.forLanguageTag("ar")) }
 
   LazyColumn(
     modifier = Modifier.fillMaxSize().testTag("notifications_screen"),
@@ -388,7 +386,7 @@ fun NotificationsScreen(
                       modifier = Modifier.padding(end = 8.dp),
                     )
                     Text(
-                      text = notif.createdAt?.toDate()?.let { dateFormat.format(it) } ?: "الآن",
+                      text = CafeFormatters.formatOrderDateTime(notif.createdAt),
                       style = MaterialTheme.typography.labelSmall,
                       color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -431,7 +429,7 @@ fun NotificationsScreen(
       text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
           Text(
-            text = detail.createdAt?.toDate()?.let { dateFormat.format(it) } ?: "الآن",
+            text = CafeFormatters.formatOrderDateTime(detail.createdAt),
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.primary,
           )

@@ -183,7 +183,6 @@ fun SpinWheelCard(
 
   val remainingCooldownMs = CafeFormatters.remainingSpinCooldownMs(effectiveLastSpinAt, nowMs)
   val canSpinNow = remainingCooldownMs == 0L
-  val spinsInCycle = (spinCount.coerceAtLeast(0L) - lastFreeDrinkSpinCount.coerceIn(0L, spinCount.coerceAtLeast(0L)))
 
   Card(
     shape = RoundedCornerShape(24.dp),
@@ -206,7 +205,7 @@ fun SpinWheelCard(
       }
       Spacer(Modifier.height(4.dp))
       Text(
-        text = "لف الدولاب مرة كل 24 ساعة — يتوقف على المشروب المجاني مرة كل 10 إلى 12 لفة (لفات دورتك الحالية: $spinsInCycle).",
+        text = "لف الدولاب مجاناً مرة كل 24 ساعة واربح حسومات أو مشروبات مجانية.",
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
@@ -254,7 +253,7 @@ fun SpinWheelCard(
 
       SpinWheel(
         prizes = prizes,
-        rotationDegrees = rotation.value,
+        rotationDegrees = { rotation.value },
         modifier = Modifier.size(270.dp).testTag("spin_wheel_canvas"),
       )
 
@@ -359,7 +358,7 @@ private data class PreparedWheelSlice(
 @Composable
 fun SpinWheel(
   prizes: List<WheelPrize>,
-  rotationDegrees: Float,
+  rotationDegrees: () -> Float,
   modifier: Modifier = Modifier,
 ) {
   if (prizes.isEmpty()) return
@@ -412,7 +411,7 @@ fun SpinWheel(
       val wheelSize = Size(diameter, diameter)
       val sweep = 360f / preparedSlices.size
 
-      rotate(degrees = rotationDegrees, pivot = center) {
+      rotate(degrees = rotationDegrees(), pivot = center) {
         preparedSlices.forEachIndexed { index, slice ->
           val startAngle = index * sweep - 90f
 

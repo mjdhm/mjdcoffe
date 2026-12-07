@@ -542,6 +542,13 @@ private fun ProfileIdentityHeroCard(
       }
     }
 
+  val primaryContainer = MaterialTheme.colorScheme.primaryContainer
+  val secondaryContainer = MaterialTheme.colorScheme.secondaryContainer
+  val heroBrush =
+    remember(primaryContainer, secondaryContainer) {
+      Brush.linearGradient(colors = listOf(primaryContainer, secondaryContainer))
+    }
+
   Card(
     shape = RoundedCornerShape(26.dp),
     elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
@@ -550,15 +557,7 @@ private fun ProfileIdentityHeroCard(
     Box(
       modifier =
         Modifier.fillMaxWidth()
-          .background(
-            Brush.linearGradient(
-              colors =
-                listOf(
-                  MaterialTheme.colorScheme.primaryContainer,
-                  MaterialTheme.colorScheme.secondaryContainer,
-                ),
-            )
-          )
+          .background(heroBrush)
           .padding(20.dp),
     ) {
       Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {

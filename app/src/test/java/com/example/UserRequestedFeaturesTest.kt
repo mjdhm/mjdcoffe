@@ -27,6 +27,7 @@ import com.example.data.MenuRecommendationLogic
 import com.example.data.NavHistoryStack
 import com.example.data.NotificationRetentionFilter
 import com.example.data.OrderBillingPolicy
+import com.example.data.OrderDiscountRestorePolicy
 import com.example.data.OrderItem
 import com.example.data.OrderStatus
 import com.example.data.PaymentStatus
@@ -595,5 +596,130 @@ class UserRequestedFeaturesTest {
     assertEquals("150 ل.س", CafeFormatters.formatPrice(150.0, ""))
     assertEquals("150 ل.س", CafeFormatters.formatPrice(150.0, "   "))
     assertEquals("125.50 USD", CafeFormatters.formatPrice(125.5, " USD "))
+  }
+
+  @Test
+  fun adminCancelOrderRestoresValidDiscountsWithinValidityWindowAndIsIdempotent() {
+    val nowMs = 1_700_000_000_000L
+    val validGrantedAt = Timestamp(Date(nowMs - 2L * 60L * 60L * 1000L)) // 2h ago (still within 24h)
+    val expiredGrantedAt = Timestamp(Date(nowMs - 26L * 60L * 60L * 1000L)) // 26h ago (expired)
+
+    val customer =
+      UserProfile(
+        userId = "u_restore",
+        fullName = "خالد",
+        activeDiscountPercent = 0L,
+        discountGrantedAt = null,
+        referralDiscountPercent = 0L,
+        freeDrinkCredits = 0L,
+      )
+
+    // 1. Valid wheel + referral discounts restored preserving original discountGrantedAt
+    val validOrder =
+      CafeOrder(
+        id = "ord_valid",
+        userId = "u_restore",
+        status = OrderStatus.PENDING.name,
+        appliedWheelDiscountPercent = 20L,
+        appliedWheelDiscountGrantedAt = validGrantedAt,
+        appliedReferralDiscountPercent = 10L,
+        usedWheelFreeDrink = false,
+        usedLoyaltyFreeDrink = false,
+        rewardsRestoredOnCancel = false,
+      )
+    val restored =
+      OrderDiscountRestorePolicy.evaluateOnAdminCancel(
+        currentUser = customer,
+        order = validOrder,
+        previousStatus = OrderStatus.PENDING,
+        newStatus = OrderStatus.CANCELLED,
+        nowMs = nowMs,
+      )
+    assertTrue(restored.didRestoreAny)
+    assertEquals(20L, restored.restoredWheelDiscountPercent)
+    assertEquals(20L, restored.activeDiscountPercent)
+    assertEquals(validGrantedAt, restored.discountGrantedAt)
+    assertEquals(10L, restored.restoredReferralDiscountPercent)
+    assertEquals(10L, restored.referralDiscountPercent)
+    assertEquals(0L, restored.expiredWheelDiscountPercent)
+
+    // 2. Expired wheel discount (>24h) is NOT restored, while referral discount still restores
+    val expiredOrder =
+      validOrder.copy(
+        id = "ord_expired",
+        appliedWheelDiscountGrantedAt = expiredGrantedAt,
+      )
+    val expiredResult =
+      OrderDiscountRestorePolicy.evaluateOnAdminCancel(
+        currentUser = customer,
+        order = expiredOrder,
+        previousStatus = OrderStatus.PREPARING,
+        newStatus = OrderStatus.CANCELLED,
+        nowMs = nowMs,
+      )
+    assertTrue(expiredResult.didRestoreAny)
+    assertEquals(0L, expiredResult.restoredWheelDiscountPercent)
+    assertEquals(0L, expiredResult.activeDiscountPercent)
+    assertEquals(20L, expiredResult.expiredWheelDiscountPercent)
+    assertEquals(10L, expiredResult.restoredReferralDiscountPercent)
+    assertEquals(10L, expiredResult.referralDiscountPercent)
+
+    // 3. Free drinks (wheel & loyalty) restore cleanly
+    val freeDrinkOrder =
+      CafeOrder(
+        id = "ord_free",
+        userId = "u_restore",
+        usedWheelFreeDrink = true,
+        usedLoyaltyFreeDrink = true,
+      )
+    val freeRestored =
+      OrderDiscountRestorePolicy.evaluateOnAdminCancel(
+        currentUser = customer,
+        order = freeDrinkOrder,
+        previousStatus = OrderStatus.CONFIRMED,
+        newStatus = OrderStatus.CANCELLED,
+        nowMs = nowMs,
+      )
+    assertTrue(freeRestored.didRestoreAny)
+    assertTrue(freeRestored.restoredWheelFreeDrink)
+    assertEquals(1L, freeRestored.freeDrinkCredits)
+    assertTrue(freeRestored.restoreLoyaltyFreeDrink)
+
+    // 4. Higher existing customer wheel discount is preserved instead of overwritten
+    val higherExistingCustomer =
+      customer.copy(
+        activeDiscountPercent = 35L,
+        discountGrantedAt = Timestamp(Date(nowMs - 60_000L)),
+      )
+    val preserveHigher =
+      OrderDiscountRestorePolicy.evaluateOnAdminCancel(
+        currentUser = higherExistingCustomer,
+        order = validOrder,
+        previousStatus = OrderStatus.PENDING,
+        newStatus = OrderStatus.CANCELLED,
+        nowMs = nowMs,
+      )
+    assertEquals(35L, preserveHigher.activeDiscountPercent)
+
+    // 5. Idempotency: if already restored or not transitioning to CANCELLED, does nothing
+    val alreadyRestored =
+      OrderDiscountRestorePolicy.evaluateOnAdminCancel(
+        currentUser = customer,
+        order = validOrder.copy(rewardsRestoredOnCancel = true),
+        previousStatus = OrderStatus.PENDING,
+        newStatus = OrderStatus.CANCELLED,
+        nowMs = nowMs,
+      )
+    assertFalse(alreadyRestored.didRestoreAny)
+
+    val nonCancel =
+      OrderDiscountRestorePolicy.evaluateOnAdminCancel(
+        currentUser = customer,
+        order = validOrder,
+        previousStatus = OrderStatus.PENDING,
+        newStatus = OrderStatus.CONFIRMED,
+        nowMs = nowMs,
+      )
+    assertFalse(nonCancel.didRestoreAny)
   }
 }

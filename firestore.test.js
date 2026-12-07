@@ -1187,3 +1187,172 @@ test("Spin wheel cadence: FREE_DRINK credit blocked before 10th spin and permitt
   );
 });
 
+test("Existing user doc with null optional fields permits referralCode backfill and spin updates", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("Users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      fullName: "زبون المقهى",
+      phone: "",
+      shopName: null,
+      floor: null,
+      email: "keko543215@gmail.com",
+      avatarImageUrl: null,
+      fcmToken: null,
+      balance: 0,
+      outstandingDues: 0,
+      accountStatus: "CLEAR",
+      totalOrders: 0,
+      completedOrders: 0,
+      recentOrderIds: [],
+      lastOrderId: null,
+      lastOrderStatus: null,
+      lastSpinAt: null,
+      spinCount: 0,
+      lastFreeDrinkSpinCount: 0,
+      discountGrantedAt: null,
+      activeDiscountPercent: 0,
+      referralDiscountPercent: 0,
+      freeDrinkCredits: 0,
+      referralCode: null,
+      referredByCode: null,
+      referredByUserId: null,
+      customFieldValues: null,
+      createdAt: pastDate(5000),
+      updatedAt: pastDate(5000),
+    });
+  });
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  await assertSucceeds(
+    aliceDb.collection("Users").doc(ALICE_UID).update({
+      referralCode: "RO-TEST99",
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("Users").doc(ALICE_UID).update({
+      lastSpinAt: pastDate(500),
+      spinCount: 1,
+      activeDiscountPercent: 15,
+      discountGrantedAt: pastDate(500),
+      updatedAt: pastDate(500),
+    })
+  );
+});
+
+test("Orders accept discount tracking fields and admin cancellation restores user rewards and marks rewardsRestoredOnCancel", async () => {
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const discountGranted = pastDate(3600000); // 1 hour ago
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("Users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      fullName: "زبون المقهى",
+      phone: "0999888777",
+      shopName: "متجر النور",
+      floor: "2",
+      email: "alice@example.com",
+      avatarImageUrl: "",
+      fcmToken: "",
+      balance: 0,
+      outstandingDues: 0,
+      accountStatus: "CLEAR",
+      totalOrders: 0,
+      completedOrders: 0,
+      recentOrderIds: [],
+      lastOrderId: "",
+      lastOrderStatus: "",
+      lastSpinAt: discountGranted,
+      spinCount: 1,
+      lastFreeDrinkSpinCount: 0,
+      discountGrantedAt: discountGranted,
+      activeDiscountPercent: 20,
+      referralDiscountPercent: 10,
+      freeDrinkCredits: 1,
+      referralCode: "RO-ORDER1",
+      referredByCode: "",
+      referredByUserId: "",
+      customFieldValues: {},
+      createdAt: pastDate(10000),
+      updatedAt: pastDate(5000),
+    });
+  });
+
+  // Customer places order consuming wheel + referral discounts and records tracking fields
+  await assertSucceeds(
+    aliceDb.collection("Orders").doc("order_discount_restore_1").set({
+      userId: ALICE_UID,
+      customerName: "أحمد",
+      customerPhone: "0999888777",
+      shopName: "متجر النور",
+      floor: "2",
+      items: [{ menuItemId: "m1", name: "لاتيه", unitPrice: 100, quantity: 1 }],
+      itemsSummary: "1× لاتيه",
+      subtotal: 100,
+      discountAmount: 30,
+      totalAmount: 70,
+      note: "",
+      status: "PENDING",
+      paymentStatus: "ON_TAB",
+      usedFreeDrink: false,
+      statusNote: "",
+      appliedWheelDiscountPercent: 20,
+      appliedWheelDiscountGrantedAt: discountGranted,
+      appliedReferralDiscountPercent: 10,
+      usedWheelFreeDrink: false,
+      usedLoyaltyFreeDrink: false,
+      rewardsRestoredOnCancel: false,
+      createdAt: pastDate(200),
+      updatedAt: pastDate(200),
+    })
+  );
+
+  // Customer cannot pre-set rewardsRestoredOnCancel = true on creation
+  await assertFails(
+    aliceDb.collection("Orders").doc("order_discount_bad").set({
+      userId: ALICE_UID,
+      customerName: "أحمد",
+      customerPhone: "0999888777",
+      shopName: "متجر النور",
+      floor: "2",
+      items: [{ menuItemId: "m1", name: "لاتيه", unitPrice: 100, quantity: 1 }],
+      itemsSummary: "1× لاتيه",
+      subtotal: 100,
+      discountAmount: 20,
+      totalAmount: 80,
+      note: "",
+      status: "PENDING",
+      paymentStatus: "ON_TAB",
+      usedFreeDrink: false,
+      statusNote: "",
+      appliedWheelDiscountPercent: 20,
+      rewardsRestoredOnCancel: true,
+      createdAt: pastDate(150),
+      updatedAt: pastDate(150),
+    })
+  );
+
+  // Admin cancels order and marks rewardsRestoredOnCancel = true, then restores customer rewards
+  await assertSucceeds(
+    adminDb.collection("Orders").doc("order_discount_restore_1").update({
+      status: "CANCELLED",
+      statusNote: "إلغاء إداري",
+      rewardsRestoredOnCancel: true,
+      updatedAt: pastDate(50),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("Users").doc(ALICE_UID).update({
+      activeDiscountPercent: 20,
+      discountGrantedAt: discountGranted,
+      referralDiscountPercent: 10,
+      lastOrderStatus: "CANCELLED",
+      updatedAt: pastDate(50),
+    })
+  );
+});
+
+

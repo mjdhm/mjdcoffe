@@ -190,7 +190,7 @@ fun OrderStatusTrackerScreen(
         val currentStatus = OrderStatus.fromRaw(order.status)
         val payStatus = PaymentStatus.fromRaw(order.paymentStatus)
         val tracking = OrderStatusTrackerLogic.evaluateProgress(currentStatus)
-        val animatedProgress by
+        val animatedProgressState =
           animateFloatAsState(
             targetValue = tracking.progressFraction,
             animationSpec = tween(durationMillis = 500),
@@ -253,7 +253,7 @@ fun OrderStatusTrackerScreen(
                   }
                 } else {
                   LinearProgressIndicator(
-                    progress = { animatedProgress },
+                    progress = { animatedProgressState.value },
                     color = MaterialTheme.colorScheme.primary,
                     trackColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.16f),
                     strokeCap = StrokeCap.Round,

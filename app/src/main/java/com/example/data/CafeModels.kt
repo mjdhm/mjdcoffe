@@ -1,6 +1,7 @@
 package com.example.data
 
 import androidx.annotation.Keep
+import androidx.compose.runtime.Immutable
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
@@ -111,6 +112,108 @@ object OrderBillingPolicy {
   }
 }
 
+data class OrderRewardRestoreUpdate(
+  val activeDiscountPercent: Long,
+  val discountGrantedAt: Timestamp?,
+  val referralDiscountPercent: Long,
+  val freeDrinkCredits: Long,
+  val restoreLoyaltyFreeDrink: Boolean,
+  val restoredWheelDiscountPercent: Long,
+  val restoredReferralDiscountPercent: Long,
+  val restoredWheelFreeDrink: Boolean,
+  val expiredWheelDiscountPercent: Long,
+) {
+  val didRestoreAny: Boolean
+    get() =
+      restoredWheelDiscountPercent > 0L ||
+        restoredReferralDiscountPercent > 0L ||
+        restoredWheelFreeDrink ||
+        restoreLoyaltyFreeDrink
+}
+
+object OrderDiscountRestorePolicy {
+  fun evaluateOnAdminCancel(
+    currentUser: UserProfile,
+    order: CafeOrder,
+    previousStatus: OrderStatus,
+    newStatus: OrderStatus,
+    nowMs: Long = System.currentTimeMillis(),
+  ): OrderRewardRestoreUpdate {
+    val existingValidWheel = CafeFormatters.effectiveDiscountPercent(currentUser, nowMs)
+    val existingGrantedAt = if (existingValidWheel > 0L) currentUser.discountGrantedAt else null
+    if (
+      newStatus != OrderStatus.CANCELLED ||
+      previousStatus == OrderStatus.CANCELLED ||
+      order.rewardsRestoredOnCancel
+    ) {
+      return OrderRewardRestoreUpdate(
+        activeDiscountPercent = currentUser.activeDiscountPercent,
+        discountGrantedAt = currentUser.discountGrantedAt,
+        referralDiscountPercent = currentUser.referralDiscountPercent,
+        freeDrinkCredits = currentUser.freeDrinkCredits,
+        restoreLoyaltyFreeDrink = false,
+        restoredWheelDiscountPercent = 0L,
+        restoredReferralDiscountPercent = 0L,
+        restoredWheelFreeDrink = false,
+        expiredWheelDiscountPercent = 0L,
+      )
+    }
+
+    val orderWheelPct = order.appliedWheelDiscountPercent.coerceIn(0L, 100L)
+    val orderGrantedAt = order.appliedWheelDiscountGrantedAt
+    var nextWheelPct = existingValidWheel
+    var nextGrantedAt = existingGrantedAt
+    var restoredWheelPct = 0L
+    var expiredWheelPct = 0L
+
+    if (orderWheelPct > 0L) {
+      val stillValid =
+        orderGrantedAt != null &&
+          CafeFormatters.effectiveDiscountPercent(
+            UserProfile(
+              activeDiscountPercent = orderWheelPct,
+              discountGrantedAt = orderGrantedAt,
+            ),
+            nowMs = nowMs,
+          ) > 0L
+      if (stillValid) {
+        restoredWheelPct = orderWheelPct
+        if (orderWheelPct >= existingValidWheel) {
+          nextWheelPct = orderWheelPct
+          nextGrantedAt = orderGrantedAt
+        }
+      } else {
+        expiredWheelPct = orderWheelPct
+      }
+    }
+
+    val orderReferralPct = order.appliedReferralDiscountPercent.coerceIn(0L, 100L)
+    val nextReferralPct =
+      if (orderReferralPct > 0L) {
+        maxOf(currentUser.referralDiscountPercent.coerceIn(0L, 100L), orderReferralPct)
+      } else {
+        currentUser.referralDiscountPercent
+      }
+
+    val restoredWheelFree = order.usedWheelFreeDrink
+    val nextFreeCredits =
+      if (restoredWheelFree) (currentUser.freeDrinkCredits.coerceAtLeast(0L) + 1L).coerceAtMost(100L)
+      else currentUser.freeDrinkCredits
+
+    return OrderRewardRestoreUpdate(
+      activeDiscountPercent = nextWheelPct,
+      discountGrantedAt = nextGrantedAt,
+      referralDiscountPercent = nextReferralPct,
+      freeDrinkCredits = nextFreeCredits,
+      restoreLoyaltyFreeDrink = order.usedLoyaltyFreeDrink,
+      restoredWheelDiscountPercent = restoredWheelPct,
+      restoredReferralDiscountPercent = orderReferralPct,
+      restoredWheelFreeDrink = restoredWheelFree,
+      expiredWheelDiscountPercent = expiredWheelPct,
+    )
+  }
+}
+
 enum class CafeFontStyle(val label: String) {
   CLASSIC("كلاسيكي"),
   MODERN("عصري"),
@@ -123,6 +226,7 @@ enum class CafeFontStyle(val label: String) {
 }
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class StartCustomField(
   val id: String = "",
@@ -140,6 +244,7 @@ data class StartCustomField(
 }
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class UserProfile(
   @DocumentId val id: String = "",
@@ -232,6 +337,7 @@ object ReferralLogic {
 }
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class AdminEmail(
   @DocumentId val id: String = "",
@@ -257,6 +363,7 @@ object AdminEmailLogic {
 }
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class OrderItem(
   val menuItemId: String = "",
@@ -274,6 +381,7 @@ data class OrderItem(
 }
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class CafeOrder(
   @DocumentId val id: String = "",
@@ -292,6 +400,12 @@ data class CafeOrder(
   val paymentStatus: String = PaymentStatus.ON_TAB.name,
   val usedFreeDrink: Boolean = false,
   val statusNote: String = "",
+  val appliedWheelDiscountPercent: Long = 0L,
+  val appliedWheelDiscountGrantedAt: Timestamp? = null,
+  val appliedReferralDiscountPercent: Long = 0L,
+  val usedWheelFreeDrink: Boolean = false,
+  val usedLoyaltyFreeDrink: Boolean = false,
+  val rewardsRestoredOnCancel: Boolean = false,
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null,
 )
@@ -304,6 +418,7 @@ object ActiveOrderSelector {
 }
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class MenuItem(
   @DocumentId val id: String = "",
@@ -320,6 +435,7 @@ data class MenuItem(
 )
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class LoyaltyCoupon(
   @DocumentId val id: String = "",
@@ -335,6 +451,7 @@ data class LoyaltyCoupon(
 )
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class WheelPrize(
   val label: String = "",
@@ -378,6 +495,7 @@ enum class PromoAppPage(val label: String) {
 }
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class PromoBannerAd(
   val id: String = "",
@@ -403,6 +521,7 @@ data class PromoBannerAd(
 }
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class MenuCategory(
   val id: String = "",
@@ -477,6 +596,7 @@ object PopularDrinkLogic {
 }
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class CafeConfig(
   @DocumentId val id: String = "",
@@ -594,6 +714,7 @@ data class CafeConfig(
 }
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class CafeNotification(
   @DocumentId val id: String = "",
@@ -607,6 +728,7 @@ data class CafeNotification(
 )
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class CustomerMessage(
   @DocumentId val id: String = "",
@@ -628,6 +750,7 @@ object CustomerMessagesLogic {
     messages.count { it.adminReply.isNotBlank() && !it.readByCustomer }
 }
 
+@Immutable
 data class CartEntry(
   val menuItem: MenuItem,
   val quantity: Int = 1,

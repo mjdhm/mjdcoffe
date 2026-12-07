@@ -802,7 +802,7 @@ class CafeViewModel(
         }
       if (updatedLocal != null) {
         _cachedRegistration.value = updatedLocal
-        _lastSavedRegistration.value = savedFallbackOr(updatedLocal)
+        _lastSavedRegistration.value = updatedLocal
       }
       val res = repository.updateCustomerAvatar(avatarImageUrl)
       if (res.isSuccess) {
@@ -815,8 +815,6 @@ class CafeViewModel(
       }
     }
   }
-
-  private fun savedFallbackOr(reg: CachedCustomerRegistration) = reg
 
   suspend fun shouldAutoPromptNotificationsOnLogin(): Boolean =
     withContext(Dispatchers.IO) {

@@ -1,5 +1,7 @@
 package com.example.data
 
+import androidx.compose.runtime.Immutable
+
 enum class CustomizationMode {
   DRINK,
   PASTRY,
@@ -173,6 +175,7 @@ object DrinkCustomizationLogic {
   }
 }
 
+@Immutable
 data class QuickDrinkRecommendation(
   val item: MenuItem,
   val isFavorite: Boolean,
@@ -237,6 +240,7 @@ object MenuRecommendationLogic {
   }
 }
 
+@Immutable
 data class ReorderResolution(
   val entriesToAdd: List<CartEntry>,
   val unavailableNames: List<String>,

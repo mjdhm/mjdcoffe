@@ -409,7 +409,12 @@ class CafeRepository(
       val generatedReferralCode = ReferralLogic.generateCodeForUid(uid)
       val userRef = db.collection("Users").document(uid)
       path = userRef.path
-      val userSnap = userRef.get().await()
+      val userSnap =
+        try {
+          userRef.get(com.google.firebase.firestore.Source.SERVER).await()
+        } catch (_: Exception) {
+          userRef.get().await()
+        }
       var resolvedReferralCode = generatedReferralCode
       if (!userSnap.exists()) {
         val userPayload =
@@ -444,12 +449,15 @@ class CafeRepository(
       } else {
         val existingCode = userSnap.getString("referralCode").orEmpty().trim()
         if (existingCode.isBlank() && generatedReferralCode.isNotBlank()) {
-          userRef.update(
-            mapOf(
+          val repairUpdates =
+            mutableMapOf<String, Any>(
               "referralCode" to generatedReferralCode,
               "updatedAt" to FieldValue.serverTimestamp(),
             )
-          ).await()
+          if (userSnap.getString("fullName").isNullOrBlank()) {
+            repairUpdates["fullName"] = cleanName
+          }
+          userRef.update(repairUpdates).await()
         } else if (existingCode.isNotBlank()) {
           resolvedReferralCode = existingCode
         }
@@ -758,9 +766,29 @@ class CafeRepository(
       val orderRef = db.collection("Orders").document()
       val orderId = orderRef.id
       path = orderRef.path
+      val userRef = db.collection("Users").document(uid)
+      val freshUserSnap =
+        if ((appliedWheelPercent > 0L && userProfile.discountGrantedAt == null && userProfile.lastSpinAt == null) ||
+          userProfile.referredByUserId.isBlank()
+        ) {
+          runCatching { userRef.get().await() }.getOrNull()
+        } else {
+          null
+        }
+      val resolvedWheelGrantedAt =
+        if (appliedWheelPercent > 0L) {
+          freshUserSnap?.getTimestamp("discountGrantedAt")
+            ?: userProfile.discountGrantedAt
+            ?: freshUserSnap?.getTimestamp("lastSpinAt")
+            ?: userProfile.lastSpinAt
+        } else {
+          null
+        }
+      val usedWheelFreeApplied = usingWheelFree && freeDrinkDiscount > 0.0
+      val usedLoyaltyFreeApplied = usingLoyaltyFree && freeDrinkDiscount > 0.0
 
       val orderPayload =
-        mapOf(
+        mutableMapOf<String, Any>(
           "userId" to uid,
           "customerName" to cleanName,
           "customerPhone" to cleanPhone,
@@ -774,14 +802,21 @@ class CafeRepository(
           "note" to cleanNote,
           "status" to OrderStatus.PENDING.name,
           "paymentStatus" to paymentStatus,
-          "usedFreeDrink" to (usingFreeDrink && freeDrinkDiscount > 0.0),
+          "usedFreeDrink" to (usedWheelFreeApplied || usedLoyaltyFreeApplied),
           "statusNote" to "",
+          "appliedWheelDiscountPercent" to appliedWheelPercent,
+          "appliedReferralDiscountPercent" to appliedReferralPercent,
+          "usedWheelFreeDrink" to usedWheelFreeApplied,
+          "usedLoyaltyFreeDrink" to usedLoyaltyFreeApplied,
+          "rewardsRestoredOnCancel" to false,
           "createdAt" to FieldValue.serverTimestamp(),
           "updatedAt" to FieldValue.serverTimestamp(),
         )
+      if (resolvedWheelGrantedAt != null) {
+        orderPayload["appliedWheelDiscountGrantedAt"] = resolvedWheelGrantedAt
+      }
       orderRef.set(orderPayload).await()
 
-      val userRef = db.collection("Users").document(uid)
       path = userRef.path
       val updatedRecent = (listOf(orderId) + userProfile.recentOrderIds).distinct().take(20)
       val updatedWheelFree =
@@ -827,12 +862,14 @@ class CafeRepository(
 
       // Check if this invitee has a linked referral code that hasn't been claimed yet.
       // Fallback to Firestore user doc if local profile state didn't carry referredByUserId yet.
-      var resolvedReferrerUid = userProfile.referredByUserId.trim()
-      var resolvedReferredByCode = userProfile.referredByCode.trim()
-      if (resolvedReferrerUid.isBlank()) {
-        val freshUserSnap = runCatching { userRef.get().await() }.getOrNull()
-        resolvedReferrerUid = freshUserSnap?.getString("referredByUserId").orEmpty().trim()
-        resolvedReferredByCode = freshUserSnap?.getString("referredByCode").orEmpty().trim()
+      var resolvedReferrerUid =
+        userProfile.referredByUserId.trim().ifBlank { freshUserSnap?.getString("referredByUserId").orEmpty().trim() }
+      var resolvedReferredByCode =
+        userProfile.referredByCode.trim().ifBlank { freshUserSnap?.getString("referredByCode").orEmpty().trim() }
+      if (resolvedReferrerUid.isBlank() && freshUserSnap == null) {
+        val loadedUserSnap = runCatching { userRef.get().await() }.getOrNull()
+        resolvedReferrerUid = loadedUserSnap?.getString("referredByUserId").orEmpty().trim()
+        resolvedReferredByCode = loadedUserSnap?.getString("referredByCode").orEmpty().trim()
       }
 
       if (resolvedReferrerUid.isNotBlank() && resolvedReferrerUid != uid) {
@@ -1305,59 +1342,144 @@ class CafeRepository(
     return try {
       requireUserId()
       val cleanStatusNote = statusNote.trim().take(200)
-      val finalPaymentStatus = paymentStatus?.name ?: order.paymentStatus
+      val orderRef = db.collection("Orders").document(order.id)
+      val freshOrderSnap = runCatching { orderRef.get().await() }.getOrNull()
+      val latestOrder =
+        (if (freshOrderSnap != null && freshOrderSnap.exists()) {
+          freshOrderSnap.toObject(CafeOrder::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        } else {
+          null
+        }) ?: order
+      val previousStatus = OrderStatus.fromRaw(latestOrder.status)
+      val wasCompleted = previousStatus == OrderStatus.COMPLETED
+      val nowCompleted = newStatus == OrderStatus.COMPLETED
+      val finalPaymentStatus = paymentStatus?.name ?: latestOrder.paymentStatus
+      val resolvedPaymentStatus = PaymentStatus.fromRaw(finalPaymentStatus)
 
-      db.collection("Orders").document(order.id).update(
-        mapOf(
+      val userRef = db.collection("Users").document(latestOrder.userId)
+      path = userRef.path
+      val userSnap = userRef.get().await()
+      val currentUser =
+        if (userSnap.exists()) {
+          userSnap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        } else {
+          null
+        }
+      val rewardRestore =
+        if (currentUser != null) {
+          OrderDiscountRestorePolicy.evaluateOnAdminCancel(
+            currentUser = currentUser,
+            order = latestOrder,
+            previousStatus = previousStatus,
+            newStatus = newStatus,
+          )
+        } else {
+          null
+        }
+
+      path = orderRef.path
+      val orderUpdates =
+        mutableMapOf<String, Any>(
           "status" to newStatus.name,
           "statusNote" to cleanStatusNote,
           "paymentStatus" to finalPaymentStatus,
           "updatedAt" to FieldValue.serverTimestamp(),
         )
-      ).await()
+      if (rewardRestore?.didRestoreAny == true) {
+        orderUpdates["rewardsRestoredOnCancel"] = true
+      }
+      orderRef.update(orderUpdates).await()
 
-      // Sync customer summary, balance/dues & stamp card ONLY when order is completed by the cafe
-      val userRef = db.collection("Users").document(order.userId)
-      path = userRef.path
-      val userSnap = userRef.get().await()
-      val previousStatus = OrderStatus.fromRaw(order.status)
-      val wasCompleted = previousStatus == OrderStatus.COMPLETED
-      val nowCompleted = newStatus == OrderStatus.COMPLETED
-      val resolvedPaymentStatus = PaymentStatus.fromRaw(finalPaymentStatus)
+      if (currentUser != null) {
+        val billing =
+          OrderBillingPolicy.applyOrderStatusTransition(
+            currentUser = currentUser,
+            order = latestOrder,
+            previousStatus = previousStatus,
+            newStatus = newStatus,
+            finalPaymentStatus = resolvedPaymentStatus,
+          )
+        val userUpdates =
+          mutableMapOf<String, Any>(
+            "lastOrderStatus" to newStatus.name,
+            "totalOrders" to billing.totalOrders,
+            "completedOrders" to billing.completedOrders,
+            "outstandingDues" to billing.outstandingDues,
+            "accountStatus" to billing.accountStatus,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+        if (rewardRestore != null && rewardRestore.didRestoreAny) {
+          if (rewardRestore.restoredWheelDiscountPercent > 0L) {
+            userUpdates["activeDiscountPercent"] = rewardRestore.activeDiscountPercent
+            rewardRestore.discountGrantedAt?.let { userUpdates["discountGrantedAt"] = it }
+          }
+          if (rewardRestore.restoredReferralDiscountPercent > 0L) {
+            userUpdates["referralDiscountPercent"] = rewardRestore.referralDiscountPercent
+          }
+          if (rewardRestore.restoredWheelFreeDrink) {
+            userUpdates["freeDrinkCredits"] = rewardRestore.freeDrinkCredits
+          }
+        }
+        path = userRef.path
+        userRef.update(userUpdates).await()
+      }
 
-      if (userSnap.exists()) {
-        val currentUser =
-          userSnap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-        if (currentUser != null) {
-          val billing =
-            OrderBillingPolicy.applyOrderStatusTransition(
-              currentUser = currentUser,
-              order = order,
-              previousStatus = previousStatus,
-              newStatus = newStatus,
-              finalPaymentStatus = resolvedPaymentStatus,
-            )
-          userRef.update(
+      if (rewardRestore?.restoreLoyaltyFreeDrink == true) {
+        val couponRef = db.collection("LoyaltyCoupons").document(latestOrder.userId)
+        path = couponRef.path
+        val couponSnap = couponRef.get().await()
+        if (couponSnap.exists()) {
+          val coupon =
+            couponSnap.toObject(LoyaltyCoupon::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+          if (coupon != null) {
+            couponRef.update(
+              mapOf(
+                "freeDrinksAvailable" to (coupon.freeDrinksAvailable + 1L).coerceAtMost(100L),
+                "totalRedeemed" to (coupon.totalRedeemed - 1L).coerceAtLeast(0L),
+                "updatedAt" to FieldValue.serverTimestamp(),
+              )
+            ).await()
+          }
+        }
+      }
+
+      if (rewardRestore?.didRestoreAny == true) {
+        val restoredParts = buildList {
+          if (rewardRestore.restoredWheelDiscountPercent > 0L) {
+            add("حسم ${rewardRestore.restoredWheelDiscountPercent}% ضمن مدة صلاحيته")
+          }
+          if (rewardRestore.restoredReferralDiscountPercent > 0L) {
+            add("حسم الدعوة ${rewardRestore.restoredReferralDiscountPercent}%")
+          }
+          if (rewardRestore.restoredWheelFreeDrink || rewardRestore.restoreLoyaltyFreeDrink) {
+            add("رصيد المشروب المجاني")
+          }
+        }
+        if (restoredParts.isNotEmpty()) {
+          val restoreNotifRef = db.collection("Notifications").document()
+          path = restoreNotifRef.path
+          restoreNotifRef.set(
             mapOf(
-              "lastOrderStatus" to newStatus.name,
-              "totalOrders" to billing.totalOrders,
-              "completedOrders" to billing.completedOrders,
-              "outstandingDues" to billing.outstandingDues,
-              "accountStatus" to billing.accountStatus,
-              "updatedAt" to FieldValue.serverTimestamp(),
+              "recipientId" to latestOrder.userId,
+              "title" to "تمت إعادة مكافأتك بعد إلغاء الطلب".take(100),
+              "body" to "تم إلغاء الطلب من قِبل الإدارة وتمت إعادة ${restoredParts.joinToString(" و ")} إلى حسابك للاستخدام مرة أخرى.".take(400),
+              "type" to NotificationType.LOYALTY_REWARD.name,
+              "orderId" to latestOrder.id,
+              "read" to false,
+              "createdAt" to FieldValue.serverTimestamp(),
             )
           ).await()
         }
       }
 
       if (!wasCompleted && nowCompleted) {
-        val couponRef = db.collection("LoyaltyCoupons").document(order.userId)
+        val couponRef = db.collection("LoyaltyCoupons").document(latestOrder.userId)
         path = couponRef.path
         val couponSnap = couponRef.get().await()
         if (couponSnap.exists()) {
           val coupon =
             couponSnap.toObject(LoyaltyCoupon::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-          if (coupon != null && coupon.lastStampedOrderId != order.id) {
+          if (coupon != null && coupon.lastStampedOrderId != latestOrder.id) {
             val target = coupon.targetStamps.coerceAtLeast(1L)
             val nextRaw = coupon.stampsCount + 1L
             val unlockedFreeDrink = nextRaw >= target
@@ -1369,7 +1491,7 @@ class CafeRepository(
               mapOf(
                 "stampsCount" to nextStamps,
                 "freeDrinksAvailable" to nextFree,
-                "lastStampedOrderId" to order.id,
+                "lastStampedOrderId" to latestOrder.id,
                 "updatedAt" to FieldValue.serverTimestamp(),
               )
             ).await()
@@ -1377,11 +1499,11 @@ class CafeRepository(
             if (unlockedFreeDrink) {
               db.collection("Notifications").document().set(
                 mapOf(
-                  "recipientId" to order.userId,
+                  "recipientId" to latestOrder.userId,
                   "title" to "ربحت مشروباً مجانياً!",
                   "body" to "أتممت $target طلبات! كوبون المشروب المجاني جاهز للاستخدام.",
                   "type" to NotificationType.LOYALTY_REWARD.name,
-                  "orderId" to order.id,
+                  "orderId" to latestOrder.id,
                   "read" to false,
                   "createdAt" to FieldValue.serverTimestamp(),
                 )

@@ -93,7 +93,7 @@ fun CustomerOrdersScreen(
     verticalArrangement = Arrangement.spacedBy(14.dp),
   ) {
     // Account Balance & Dues Summary Card
-    item {
+    item(key = "customer_balance_card", contentType = "balance_card") {
       Card(
         shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -135,11 +135,13 @@ fun CustomerOrdersScreen(
                   style = MaterialTheme.typography.titleLarge,
                 )
                 val details =
-                  listOfNotNull(
-                    profile?.phone?.takeIf { it.isNotBlank() },
-                    profile?.shopName?.takeIf { it.isNotBlank() },
-                    profile?.floor?.takeIf { it.isNotBlank() }?.let { "طابق $it" },
-                  ).joinToString(" • ")
+                  remember(profile?.phone, profile?.shopName, profile?.floor) {
+                    listOfNotNull(
+                      profile?.phone?.takeIf { it.isNotBlank() },
+                      profile?.shopName?.takeIf { it.isNotBlank() },
+                      profile?.floor?.takeIf { it.isNotBlank() }?.let { "طابق $it" },
+                    ).joinToString(" • ")
+                  }
                 Text(
                   text = details.ifBlank { "يرجى استكمال البيانات" },
                   style = MaterialTheme.typography.bodyMedium,
@@ -211,14 +213,14 @@ fun CustomerOrdersScreen(
     // Orders Stream
     when (ordersState) {
       is UiState.Loading -> {
-        item {
+        item(key = "orders_loading", contentType = "loading") {
           Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
             CircularProgressIndicator()
           }
         }
       }
       is UiState.Error -> {
-        item {
+        item(key = "orders_error", contentType = "error") {
           Text(
             text = ordersState.message,
             color = MaterialTheme.colorScheme.error,
@@ -230,7 +232,7 @@ fun CustomerOrdersScreen(
         val orders = ordersState.data
 
         if (activeOrder != null) {
-          item {
+          item(key = "active_order_tracker_card", contentType = "active_order_tracker") {
             RealTimeActiveOrderCard(
               order = activeOrder,
               currencyLabel = cafeConfig.currencyLabel,
@@ -240,12 +242,12 @@ fun CustomerOrdersScreen(
           }
         }
 
-        item {
+        item(key = "orders_history_header", contentType = "section_header") {
           Text("سجل الطلبات", style = MaterialTheme.typography.titleLarge)
         }
 
         if (orders.isEmpty()) {
-          item {
+          item(key = "empty_orders_card", contentType = "empty_state") {
             Card(
               shape = RoundedCornerShape(20.dp),
               colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),

@@ -457,29 +457,40 @@ private fun AuthenticatedCafeShell(
   val userProfile = (userProfileState as? UiState.Success)?.data
   val loyaltyCoupon = (loyaltyCouponState as? UiState.Success)?.data
   val unreadCustomerNotifs =
-    ((customerNotifsState as? UiState.Success)?.data ?: emptyList()).count { !it.read }
+    remember(customerNotifsState) {
+      ((customerNotifsState as? UiState.Success)?.data ?: emptyList()).count { !it.read }
+    }
   val unreadAdminNotifs =
-    ((adminNotifsState as? UiState.Success)?.data ?: emptyList()).count { !it.read }
+    remember(adminNotifsState) {
+      ((adminNotifsState as? UiState.Success)?.data ?: emptyList()).count { !it.read }
+    }
   val customerMessages = (customerMessagesState as? UiState.Success)?.data ?: emptyList()
-  val unreadAdminReplies = CustomerMessagesLogic.countUnreadAdminReplies(customerMessages)
+  val unreadAdminReplies =
+    remember(customerMessages) {
+      CustomerMessagesLogic.countUnreadAdminReplies(customerMessages)
+    }
 
   val customerNavStack = remember(user.uid) { NavHistoryStack(CustomerNavState()) }
   var customerNavState by remember(user.uid) { mutableStateOf(customerNavStack.current) }
-  val pushCustomerNav: ((CustomerNavState) -> CustomerNavState) -> Unit = { transform ->
-    customerNavState = customerNavStack.push(transform(customerNavState))
-  }
-  val popCustomerNav: () -> Unit = {
-    customerNavStack.pop()?.let { customerNavState = it }
-  }
+  val pushCustomerNav: ((CustomerNavState) -> CustomerNavState) -> Unit =
+    remember(customerNavStack) {
+      { transform -> customerNavState = customerNavStack.push(transform(customerNavState)) }
+    }
+  val popCustomerNav: () -> Unit =
+    remember(customerNavStack) {
+      { customerNavStack.pop()?.let { customerNavState = it } }
+    }
 
   val adminNavStack = remember(user.uid) { NavHistoryStack(AdminNavState()) }
   var adminNavState by remember(user.uid) { mutableStateOf(adminNavStack.current) }
-  val pushAdminNav: ((AdminNavState) -> AdminNavState) -> Unit = { transform ->
-    adminNavState = adminNavStack.push(transform(adminNavState))
-  }
-  val popAdminNav: () -> Unit = {
-    adminNavStack.pop()?.let { adminNavState = it }
-  }
+  val pushAdminNav: ((AdminNavState) -> AdminNavState) -> Unit =
+    remember(adminNavStack) {
+      { transform -> adminNavState = adminNavStack.push(transform(adminNavState)) }
+    }
+  val popAdminNav: () -> Unit =
+    remember(adminNavStack) {
+      { adminNavStack.pop()?.let { adminNavState = it } }
+    }
 
   var adminFocusedOrderQuery by remember { mutableStateOf("") }
   var adminRequestedNotifPermission by remember { mutableStateOf(false) }

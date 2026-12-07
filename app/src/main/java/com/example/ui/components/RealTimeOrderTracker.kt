@@ -126,7 +126,7 @@ fun RealTimeActiveOrderCard(
 ) {
   val currentStatus = OrderStatus.fromRaw(order.status)
   val tracking = OrderStatusTrackerLogic.evaluateProgress(currentStatus)
-  val animatedProgress by
+  val animatedProgressState =
     animateFloatAsState(
       targetValue = tracking.progressFraction,
       animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing),
@@ -143,9 +143,21 @@ fun RealTimeActiveOrderCard(
       OrderStatus.CANCELLED -> "تم إلغاء الطلب"
     }
 
+  val primaryContainer = MaterialTheme.colorScheme.primaryContainer
+  val secondaryContainer = MaterialTheme.colorScheme.secondaryContainer
+  val cardBrush =
+    androidx.compose.runtime.remember(primaryContainer, secondaryContainer) {
+      Brush.verticalGradient(
+        colors =
+          listOf(
+            primaryContainer,
+            secondaryContainer.copy(alpha = 0.72f),
+          )
+      )
+    }
   Card(
     shape = RoundedCornerShape(24.dp),
-    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+    colors = CardDefaults.cardColors(containerColor = primaryContainer),
     border =
       BorderStroke(
         width = 1.dp,
@@ -164,15 +176,7 @@ fun RealTimeActiveOrderCard(
       modifier =
         Modifier
           .fillMaxWidth()
-          .background(
-            Brush.verticalGradient(
-              colors =
-                listOf(
-                  MaterialTheme.colorScheme.primaryContainer,
-                  MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
-                )
-            )
-          )
+          .background(cardBrush)
     ) {
       Column(
         modifier = Modifier.fillMaxWidth().padding(18.dp),
@@ -200,7 +204,7 @@ fun RealTimeActiveOrderCard(
         }
 
         LinearProgressIndicator(
-          progress = { animatedProgress },
+          progress = { animatedProgressState.value },
           color =
             when (currentStatus) {
               OrderStatus.READY -> ForestOpen

@@ -153,10 +153,15 @@ fun AdminDashboardScreen(
   onOpenNotifications: () -> Unit = {},
 ) {
   val unreadMsgCount =
-    ((allMessagesState as? UiState.Success)?.data ?: emptyList()).count { !it.readByAdmin }
+    remember(allMessagesState) {
+      ((allMessagesState as? UiState.Success)?.data ?: emptyList()).count { !it.readByAdmin }
+    }
   val messagesTabTitle = if (unreadMsgCount > 0) "الرسائل ($unreadMsgCount)" else "الرسائل"
-  val tabs = listOf("الطلبات الواردة", "التحليلات", "الزبائن", messagesTabTitle, "القائمة", "التخصيص")
-  val tabKeys = listOf("orders", "analytics", "customers", "messages", "menu", "customize")
+  val tabs =
+    remember(messagesTabTitle) {
+      listOf("الطلبات الواردة", "التحليلات", "الزبائن", messagesTabTitle, "القائمة", "التخصيص")
+    }
+  val tabKeys = remember { listOf("orders", "analytics", "customers", "messages", "menu", "customize") }
   val safeSelectedTab = selectedTab.coerceIn(0, tabs.lastIndex)
 
   Column(modifier = Modifier.fillMaxSize()) {
@@ -315,7 +320,7 @@ private fun AdminOrdersTab(
     contentPadding = PaddingValues(16.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    item {
+    item(key = "admin_cafe_status_card", contentType = "cafe_status_card") {
       Card(
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -412,8 +417,8 @@ private fun AdminOrdersTab(
       }
     }
 
-    item {
-      if (!notifStatus.isFullyEnabled || !realtimeSetting || !isRealtimeRunning || !ignoringBattery) {
+    if (!notifStatus.isFullyEnabled || !realtimeSetting || !isRealtimeRunning || !ignoringBattery) {
+      item(key = "admin_background_notif_card", contentType = "background_notif_card") {
         Card(
           shape = RoundedCornerShape(18.dp),
           colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
@@ -488,7 +493,7 @@ private fun AdminOrdersTab(
       }
     }
 
-    item {
+    item(key = "admin_workflow_summary", contentType = "workflow_summary") {
       AdminWorkflowSummaryRow(
         counts = orderCounts,
         selectedFilter = filterStatus,
@@ -497,7 +502,7 @@ private fun AdminOrdersTab(
     }
 
     if (unreadAlerts.isNotEmpty()) {
-      item {
+      item(key = "admin_unread_alerts_card", contentType = "unread_alerts_card") {
         Card(
           shape = RoundedCornerShape(18.dp),
           colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
@@ -566,7 +571,7 @@ private fun AdminOrdersTab(
       }
     }
 
-    item {
+    item(key = "admin_order_filter_controls", contentType = "filter_controls") {
       AdminOrderFilterControls(
         selectedFilter = filterStatus,
         counts = orderCounts,
@@ -579,18 +584,20 @@ private fun AdminOrdersTab(
 
     when (ordersState) {
       is UiState.Loading -> {
-        item {
+        item(key = "admin_orders_loading", contentType = "loading") {
           Box(Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) {
             CircularProgressIndicator()
           }
         }
       }
       is UiState.Error -> {
-        item { Text(ordersState.message, color = MaterialTheme.colorScheme.error) }
+        item(key = "admin_orders_error", contentType = "error") {
+          Text(ordersState.message, color = MaterialTheme.colorScheme.error)
+        }
       }
       is UiState.Success -> {
         if (filteredOrders.isEmpty()) {
-          item {
+          item(key = "admin_orders_empty", contentType = "empty_state") {
             AdminEmptyFilterCard(
               selectedFilter = filterStatus,
               hasAnyOrders = allOrders.isNotEmpty(),
