@@ -690,7 +690,7 @@ fun AdminCustomizeTab(
                 onClick = {
                   promoAds =
                     promoAds + PromoBannerAd(
-                      id = "promo_${System.currentTimeMillis()}",
+                      id = "promo_${System.currentTimeMillis()}_${promoAds.size}",
                       title = "عرض خاص اليوم",
                       subtitle = "اطلب مشروبك المفضل الآن",
                       discountBadge = "حسم 20%",

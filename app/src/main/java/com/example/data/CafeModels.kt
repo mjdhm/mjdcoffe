@@ -664,7 +664,17 @@ data class CafeConfig(
           discountBadge = "حسم 20%",
           imageUrl = "preset:signature",
           active = true,
-        )
+        ),
+        PromoBannerAd(
+          id = "promo_featured_2",
+          title = "لف الدولاب واربح مشروبك المجاني",
+          subtitle = "جرّب حظك كل 24 ساعة واحصل على حسومات حصرية",
+          discountBadge = "مكافآت يومية",
+          imageUrl = "preset:hero",
+          active = true,
+          linkType = PromoLinkType.APP_PAGE.name,
+          linkTarget = PromoAppPage.REWARDS.name,
+        ),
       )
 
     fun defaultMenuCategories(): List<MenuCategory> =

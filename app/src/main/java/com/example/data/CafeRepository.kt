@@ -2040,7 +2040,12 @@ class CafeRepository(
           }
       val cleanPromoAds =
         config.promoAds
-          .filter { it.title.isNotBlank() || it.discountBadge.isNotBlank() }
+          .filter {
+            it.title.isNotBlank() ||
+              it.discountBadge.isNotBlank() ||
+              it.subtitle.isNotBlank() ||
+              (it.imageUrl.isNotBlank() && it.imageUrl != "preset:signature")
+          }
           .take(10)
           .mapIndexed { idx, ad ->
             val resolvedType = PromoLinkType.fromRaw(ad.linkType).name

@@ -69,6 +69,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Alignment
@@ -96,7 +97,12 @@ import com.example.data.QuickDrinkRecommendation
 import com.example.data.UiState
 import com.example.data.UserProfile
 import com.example.ui.components.CafeClosedStatusBanner
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import com.example.ui.components.CafeImage
 import com.example.ui.components.CafeStatusPill
 import com.example.ui.components.CafeWorkingHoursPill
@@ -216,8 +222,17 @@ fun CustomerMenuScreen(
         val activePromoAds =
           remember(cafeConfig.promoAds) {
             cafeConfig.promoAds.filter {
-              it.active && (it.title.isNotBlank() || it.discountBadge.isNotBlank())
+              it.active &&
+                (it.title.isNotBlank() ||
+                  it.discountBadge.isNotBlank() ||
+                  it.subtitle.isNotBlank() ||
+                  it.imageUrl.isNotBlank())
             }
+          }
+        val hasLiveOrderTrackerContent =
+          remember(activeOrderState) {
+            (activeOrderState as? UiState.Success)?.data != null ||
+              !(activeOrderState as? UiState.Error)?.message.isNullOrBlank()
           }
 
         LazyColumn(
@@ -315,20 +330,22 @@ fun CustomerMenuScreen(
             }
           }
 
-          item(key = "live_order_tracker", contentType = "order_tracker") {
-            RealTimeOrderTrackingSection(
-              activeOrderState = activeOrderState,
-              currencyLabel = cafeConfig.currencyLabel,
-              onTrackDetails = onTrackOrder,
-              onCancelOrder = onCancelOrder,
-            )
-          }
-
           if (activePromoAds.isNotEmpty() && searchQuery.isBlank()) {
             item(key = "wide_promo_ads_banner", contentType = "promo_ads") {
               WidePromoAdsSection(
                 ads = activePromoAds,
                 onPromoAdClick = onPromoAdClick,
+              )
+            }
+          }
+
+          if (hasLiveOrderTrackerContent) {
+            item(key = "live_order_tracker", contentType = "order_tracker") {
+              RealTimeOrderTrackingSection(
+                activeOrderState = activeOrderState,
+                currencyLabel = cafeConfig.currencyLabel,
+                onTrackDetails = onTrackOrder,
+                onCancelOrder = onCancelOrder,
               )
             }
           }
@@ -689,16 +706,26 @@ private fun WidePromoAdsSection(
 ) {
   val pagerState = rememberPagerState(pageCount = { ads.size })
 
-  LaunchedEffect(ads.size, pagerState.isScrollInProgress) {
-    if (ads.size > 1 && !pagerState.isScrollInProgress) {
-      while (true) {
+  LaunchedEffect(ads.size) {
+    if (ads.isNotEmpty() && pagerState.currentPage >= ads.size) {
+      pagerState.scrollToPage(ads.lastIndex)
+    }
+    if (ads.size > 1) {
+      while (currentCoroutineContext().isActive) {
+        if (pagerState.isScrollInProgress) {
+          snapshotFlow { pagerState.isScrollInProgress }.first { !it }
+        }
         delay(3500L)
-        if (ads.size > 1) {
+        if (ads.size > 1 && !pagerState.isScrollInProgress) {
           val nextPage = (pagerState.currentPage + 1) % ads.size
-          pagerState.animateScrollToPage(
-            page = nextPage,
-            animationSpec = tween(durationMillis = 520),
-          )
+          try {
+            pagerState.animateScrollToPage(
+              page = nextPage,
+              animationSpec = tween(durationMillis = 520),
+            )
+          } catch (_: CancellationException) {
+            currentCoroutineContext().ensureActive()
+          }
         }
       }
     }
@@ -721,6 +748,7 @@ private fun WidePromoAdsSection(
     HorizontalPager(
       state = pagerState,
       pageSpacing = 12.dp,
+      beyondViewportPageCount = 1,
       modifier = Modifier.fillMaxWidth(),
     ) { page ->
       val ad = ads.getOrNull(page) ?: return@HorizontalPager
@@ -733,6 +761,11 @@ private fun WidePromoAdsSection(
           PromoLinkType.EXTERNAL_URL -> "افتح الرابط"
           PromoLinkType.NONE -> ""
         }
+      val hasTextContent =
+        ad.discountBadge.isNotBlank() ||
+          ad.title.isNotBlank() ||
+          ad.subtitle.isNotBlank() ||
+          (isClickable && ctaLabel.isNotBlank())
       Card(
         shape = cardShape,
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
@@ -750,89 +783,98 @@ private fun WidePromoAdsSection(
           modifier =
             Modifier.fillMaxWidth()
               .background(promoBrush)
-              .padding(12.dp),
+              .padding(if (hasTextContent) 12.dp else 0.dp),
         ) {
-          Row(
-            modifier = Modifier.fillMaxWidth().heightIn(min = 124.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-          ) {
+          if (!hasTextContent) {
             CafeImage(
               imageKey = ad.imageUrl.ifBlank { "preset:signature" },
-              contentDescription = ad.title.ifBlank { "إعلان عرض خاص" },
-              targetSizePx = 360,
-              modifier =
-                Modifier.size(width = 104.dp, height = 116.dp)
-                  .clip(imageShape),
+              contentDescription = "إعلان عرض خاص",
+              targetSizePx = 720,
+              modifier = Modifier.fillMaxWidth().height(152.dp).clip(cardShape),
             )
-
-            Column(
-              modifier = Modifier.weight(1f),
-              verticalArrangement = Arrangement.spacedBy(6.dp),
+          } else {
+            Row(
+              modifier = Modifier.fillMaxWidth().heightIn(min = 124.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-              if (ad.discountBadge.isNotBlank()) {
-                Surface(
-                  shape = pillShape,
-                  color = MaterialTheme.colorScheme.primary,
-                ) {
+              CafeImage(
+                imageKey = ad.imageUrl.ifBlank { "preset:signature" },
+                contentDescription = ad.title.ifBlank { "إعلان عرض خاص" },
+                targetSizePx = 360,
+                modifier =
+                  Modifier.size(width = 104.dp, height = 116.dp)
+                    .clip(imageShape),
+              )
+
+              Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                if (ad.discountBadge.isNotBlank()) {
+                  Surface(
+                    shape = pillShape,
+                    color = MaterialTheme.colorScheme.primary,
+                  ) {
+                    Row(
+                      modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                      Icon(
+                        imageVector = Icons.Filled.LocalOffer,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(13.dp),
+                      )
+                      Text(
+                        text = ad.discountBadge,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                    }
+                  }
+                }
+
+                if (ad.title.isNotBlank()) {
+                  Text(
+                    text = ad.title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
+
+                if (ad.subtitle.isNotBlank()) {
+                  Text(
+                    text = ad.subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
+
+                if (isClickable && ctaLabel.isNotBlank()) {
                   Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                   ) {
-                    Icon(
-                      imageVector = Icons.Filled.LocalOffer,
-                      contentDescription = null,
-                      tint = MaterialTheme.colorScheme.onPrimary,
-                      modifier = Modifier.size(13.dp),
-                    )
                     Text(
-                      text = ad.discountBadge,
-                      style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                      color = MaterialTheme.colorScheme.onPrimary,
-                      maxLines = 1,
-                      overflow = TextOverflow.Ellipsis,
+                      text = ctaLabel,
+                      style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                      color = MaterialTheme.colorScheme.primary,
+                    )
+                    Icon(
+                      imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                      contentDescription = null,
+                      tint = MaterialTheme.colorScheme.primary,
+                      modifier = Modifier.size(16.dp),
                     )
                   }
-                }
-              }
-
-              if (ad.title.isNotBlank()) {
-                Text(
-                  text = ad.title,
-                  style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                  color = MaterialTheme.colorScheme.onPrimaryContainer,
-                  maxLines = 3,
-                  overflow = TextOverflow.Ellipsis,
-                )
-              }
-
-              if (ad.subtitle.isNotBlank()) {
-                Text(
-                  text = ad.subtitle,
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
-                  maxLines = 3,
-                  overflow = TextOverflow.Ellipsis,
-                )
-              }
-
-              if (isClickable && ctaLabel.isNotBlank()) {
-                Row(
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                  Text(
-                    text = ctaLabel,
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.primary,
-                  )
-                  Icon(
-                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(16.dp),
-                  )
                 }
               }
             }
