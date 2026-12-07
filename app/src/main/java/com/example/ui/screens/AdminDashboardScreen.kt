@@ -64,6 +64,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -80,6 +81,10 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.notifications.AdminOrderListenerService
 import com.example.notifications.CafeNotificationHelper
+import com.example.notifications.NotificationHealthStatus
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.example.data.AccountStatus
 import com.example.data.AdminEmail
 import com.example.data.CafeConfig
@@ -268,24 +273,45 @@ private fun AdminOrdersTab(
 ) {
   val context = LocalContext.current
   val lifecycleOwner = LocalLifecycleOwner.current
+  val scope = rememberCoroutineScope()
   var filterStatus by remember { mutableStateOf(AdminOrderFilter.ACTIVE) }
   var searchQuery by remember { mutableStateOf("") }
   var noteDialogTarget by remember { mutableStateOf<Pair<CafeOrder, OrderStatus>?>(null) }
   var notifStatus by remember {
-    mutableStateOf(CafeNotificationHelper.getNotificationStatus(context, isAdminUser = true))
+    mutableStateOf(
+      NotificationHealthStatus(
+        hasRuntimePermission = true,
+        systemNotificationsEnabled = true,
+        channelEnabled = true,
+      )
+    )
   }
-  var ignoringBattery by remember {
-    mutableStateOf(CafeNotificationHelper.isIgnoringBatteryOptimizations(context))
-  }
+  var ignoringBattery by remember { mutableStateOf(true) }
   val realtimeSetting by
     CafeNotificationHelper.adminRealtimeSettingFlow(context).collectAsStateWithLifecycle()
   val isRealtimeRunning by AdminOrderListenerService.isRunning.collectAsStateWithLifecycle()
 
+  LaunchedEffect(context) {
+    val (status, battery) =
+      withContext(Dispatchers.IO) {
+        CafeNotificationHelper.getNotificationStatus(context, isAdminUser = true) to
+          CafeNotificationHelper.isIgnoringBatteryOptimizations(context)
+      }
+    notifStatus = status
+    ignoringBattery = battery
+  }
+
   androidx.compose.runtime.DisposableEffect(lifecycleOwner, context) {
     val observer = LifecycleEventObserver { _, event ->
       if (event == Lifecycle.Event.ON_RESUME) {
-        notifStatus = CafeNotificationHelper.getNotificationStatus(context, isAdminUser = true)
-        ignoringBattery = CafeNotificationHelper.isIgnoringBatteryOptimizations(context)
+        scope.launch(Dispatchers.IO) {
+          val status = CafeNotificationHelper.getNotificationStatus(context, isAdminUser = true)
+          val battery = CafeNotificationHelper.isIgnoringBatteryOptimizations(context)
+          withContext(Dispatchers.Main.immediate) {
+            notifStatus = status
+            ignoringBattery = battery
+          }
+        }
       }
     }
     lifecycleOwner.lifecycle.addObserver(observer)

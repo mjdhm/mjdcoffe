@@ -102,6 +102,7 @@ import com.example.data.PromoBannerAd
 import com.example.data.PromoLinkType
 import com.example.data.UiState
 import com.example.notifications.CafeNotificationHelper
+import com.example.notifications.NotificationHealthStatus
 import com.example.ui.CafeViewModel
 import com.example.ui.CartViewModel
 import com.example.ui.screens.AboutAppDialog
@@ -506,18 +507,35 @@ private fun AuthenticatedCafeShell(
   }
 
   var notifStatus by remember(isAdmin) {
-    mutableStateOf(CafeNotificationHelper.getNotificationStatus(context, isAdminUser = isAdmin))
+    mutableStateOf(
+      NotificationHealthStatus(
+        hasRuntimePermission = true,
+        systemNotificationsEnabled = true,
+        channelEnabled = true,
+      )
+    )
+  }
+
+  LaunchedEffect(isAdmin, context) {
+    notifStatus =
+      withContext(Dispatchers.IO) {
+        CafeNotificationHelper.getNotificationStatus(context, isAdminUser = isAdmin)
+      }
   }
 
   DisposableEffect(lifecycleOwner, context, isAdmin) {
     val observer = LifecycleEventObserver { _, event ->
       if (event == Lifecycle.Event.ON_RESUME) {
-        val updated = CafeNotificationHelper.getNotificationStatus(context, isAdminUser = isAdmin)
-        notifStatus = updated
-        if (updated.isFullyEnabled) {
-          CafeNotificationHelper.scheduleBackgroundSync(context)
-          CafeNotificationHelper.startAdminListenerServiceIfEligible(context, isAdminUser = isAdmin)
-          viewModel.resyncFcmRegistration()
+        scope.launch(Dispatchers.IO) {
+          val updated = CafeNotificationHelper.getNotificationStatus(context, isAdminUser = isAdmin)
+          withContext(Dispatchers.Main.immediate) {
+            notifStatus = updated
+          }
+          if (updated.isFullyEnabled) {
+            CafeNotificationHelper.scheduleBackgroundSync(context)
+            CafeNotificationHelper.startAdminListenerServiceIfEligible(context, isAdminUser = isAdmin)
+            viewModel.resyncFcmRegistration()
+          }
         }
       }
     }
@@ -527,12 +545,18 @@ private fun AuthenticatedCafeShell(
 
   val notificationPermissionLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-      notifStatus = CafeNotificationHelper.getNotificationStatus(context, isAdminUser = isAdmin)
-      if (granted) {
-        CafeNotificationHelper.scheduleBackgroundSync(context)
-        CafeNotificationHelper.startAdminListenerServiceIfEligible(context, isAdminUser = isAdmin)
-        viewModel.resyncFcmRegistration()
-      } else if (adminRequestedNotifPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      scope.launch(Dispatchers.IO) {
+        val updated = CafeNotificationHelper.getNotificationStatus(context, isAdminUser = isAdmin)
+        withContext(Dispatchers.Main.immediate) {
+          notifStatus = updated
+        }
+        if (granted) {
+          CafeNotificationHelper.scheduleBackgroundSync(context)
+          CafeNotificationHelper.startAdminListenerServiceIfEligible(context, isAdminUser = isAdmin)
+          viewModel.resyncFcmRegistration()
+        }
+      }
+      if (!granted && adminRequestedNotifPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         val activity = context.findActivity()
         val canAskAgain =
           activity != null &&
@@ -548,19 +572,27 @@ private fun AuthenticatedCafeShell(
     }
 
   LaunchedEffect(user.uid, isAdmin) {
-    if (!isAdmin) {
-      CafeNotificationHelper.stopAdminListenerService(context)
-    }
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-      !CafeNotificationHelper.hasRuntimeNotificationPermission(context)
-    ) {
+    val needsRuntimePrompt =
+      withContext(Dispatchers.IO) {
+        if (!isAdmin) {
+          CafeNotificationHelper.stopAdminListenerService(context)
+        }
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+          !CafeNotificationHelper.hasRuntimeNotificationPermission(context)
+      }
+    if (needsRuntimePrompt) {
       if (viewModel.shouldAutoPromptNotificationsOnLogin()) {
         notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
       }
     } else {
-      CafeNotificationHelper.startAdminListenerServiceIfEligible(context, isAdminUser = isAdmin)
-      delay(1500L)
-      CafeNotificationHelper.scheduleBackgroundSync(context)
+      delay(400L)
+      withContext(Dispatchers.IO) {
+        CafeNotificationHelper.startAdminListenerServiceIfEligible(context, isAdminUser = isAdmin)
+      }
+      delay(1200L)
+      withContext(Dispatchers.IO) {
+        CafeNotificationHelper.scheduleBackgroundSync(context)
+      }
       viewModel.resyncFcmRegistration()
     }
   }

@@ -17,6 +17,7 @@ import com.example.data.FavoriteDrinksCache
 import com.example.data.MenuItem
 import com.example.data.MenuItemsCache
 import com.example.data.MenuLayoutMode
+import com.example.notifications.CafeNotificationHelper
 import com.example.ui.components.DataUriByteCache
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -27,6 +28,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -103,6 +105,10 @@ class RoastAndOrderApp : Application(), ImageLoaderFactory {
 
       val loadedConfig = cfgCache.load()
       val loadedMenu = menuCache.load()
+      runCatching {
+        CafeNotificationHelper.ensureChannels(appCtx)
+        CafeNotificationHelper.isAdminRealtimeServiceEnabled(appCtx)
+      }
 
       // Warm only the active theme font immediately so first frame doesn't block on unused fonts.
       runCatching {
@@ -145,6 +151,7 @@ class RoastAndOrderApp : Application(), ImageLoaderFactory {
       menuItems: List<MenuItem>,
     ) {
       CoroutineScope(Dispatchers.Default).launch {
+        delay(600L)
         runCatching { appCtx.imageLoader }
         val keys = buildList {
           add(config.bannerImageKey)

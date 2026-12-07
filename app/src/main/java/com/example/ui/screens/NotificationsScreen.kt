@@ -54,9 +54,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,6 +76,10 @@ import com.example.data.CafeNotification
 import com.example.data.NotificationType
 import com.example.data.UiState
 import com.example.notifications.CafeNotificationHelper
+import com.example.notifications.NotificationHealthStatus
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal tailrec fun Context.findActivity(): Activity? =
   when (this) {
@@ -111,16 +117,35 @@ fun NotificationsScreen(
 
   val context = LocalContext.current
   val lifecycleOwner = LocalLifecycleOwner.current
+  val scope = rememberCoroutineScope()
   var notifStatus by remember {
-    mutableStateOf(CafeNotificationHelper.getNotificationStatus(context, isAdminUser = false))
+    mutableStateOf(
+      NotificationHealthStatus(
+        hasRuntimePermission = true,
+        systemNotificationsEnabled = true,
+        channelEnabled = true,
+      )
+    )
   }
   var userRequestedPermission by remember { mutableStateOf(false) }
   var selectedDetailNotif by remember { mutableStateOf<CafeNotification?>(null) }
 
+  LaunchedEffect(context) {
+    notifStatus =
+      withContext(Dispatchers.IO) {
+        CafeNotificationHelper.getNotificationStatus(context, isAdminUser = false)
+      }
+  }
+
   DisposableEffect(lifecycleOwner, context) {
     val observer = LifecycleEventObserver { _, event ->
       if (event == Lifecycle.Event.ON_RESUME) {
-        notifStatus = CafeNotificationHelper.getNotificationStatus(context, isAdminUser = false)
+        scope.launch(Dispatchers.IO) {
+          val updated = CafeNotificationHelper.getNotificationStatus(context, isAdminUser = false)
+          withContext(Dispatchers.Main.immediate) {
+            notifStatus = updated
+          }
+        }
       }
     }
     lifecycleOwner.lifecycle.addObserver(observer)
@@ -129,7 +154,12 @@ fun NotificationsScreen(
 
   val permissionLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-      notifStatus = CafeNotificationHelper.getNotificationStatus(context, isAdminUser = false)
+      scope.launch(Dispatchers.IO) {
+        val updated = CafeNotificationHelper.getNotificationStatus(context, isAdminUser = false)
+        withContext(Dispatchers.Main.immediate) {
+          notifStatus = updated
+        }
+      }
       if (!granted && userRequestedPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         val activity = context.findActivity()
         val canAskAgain =

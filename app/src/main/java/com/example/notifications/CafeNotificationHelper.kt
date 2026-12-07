@@ -49,6 +49,7 @@ object CafeNotificationHelper {
   private const val MAX_ALERTED_IDS_STORED = 300
 
   private val _adminRealtimeEnabledFlow = MutableStateFlow<Boolean?>(null)
+  @Volatile private var channelsEnsured = false
 
   fun adminRealtimeSettingFlow(context: Context): StateFlow<Boolean> {
     if (_adminRealtimeEnabledFlow.value == null) {
@@ -59,9 +60,11 @@ object CafeNotificationHelper {
   }
 
   fun ensureChannels(context: Context) {
+    if (channelsEnsured) return
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       val manager =
-        context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        context.applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+          ?: return
       val adminChannel =
         NotificationChannel(
             CHANNEL_ADMIN_ORDERS,
@@ -100,6 +103,7 @@ object CafeNotificationHelper {
       manager.createNotificationChannel(customerChannel)
       manager.createNotificationChannel(serviceChannel)
     }
+    channelsEnsured = true
   }
 
   fun hasRuntimeNotificationPermission(context: Context): Boolean {

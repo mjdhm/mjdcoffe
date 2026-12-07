@@ -333,6 +333,7 @@ class CafeViewModel(
       }
     }
     viewModelScope.launch(Dispatchers.Default) {
+      delay(500L)
       val initialKeys =
         buildList {
           add(initialCafeConfig.bannerImageKey)
