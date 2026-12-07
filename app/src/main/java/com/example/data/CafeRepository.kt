@@ -718,12 +718,12 @@ class CafeRepository(
           OrderItem(
             menuItemId = entry.menuItem.id,
             name = entry.displayName().take(80),
-            unitPrice = entry.menuItem.price,
+            unitPrice = entry.unitPrice(),
             quantity = entry.quantity.toLong(),
           )
         }
       val summary = orderItems.joinToString("، ") { "${it.quantity}× ${it.name}" }.take(300)
-      val subtotal = cartEntries.sumOf { it.menuItem.price * it.quantity }
+      val subtotal = cartEntries.sumOf { it.lineTotal() }
 
       val usingLoyaltyFree = redeemLoyaltyDrink && (loyaltyCoupon?.freeDrinksAvailable ?: 0L) > 0L
       val usingWheelFree = !usingLoyaltyFree && redeemWheelFreeDrink && userProfile.freeDrinkCredits > 0L
@@ -734,10 +734,10 @@ class CafeRepository(
           usingLoyaltyFree -> {
             // Loyalty 10-orders free drink is strictly restricted to most popular / top products
             val popularEntries = cartEntries.filter { PopularDrinkLogic.isPopularItem(it.menuItem, popularItemIds) }
-            popularEntries.maxOfOrNull { it.menuItem.price } ?: 0.0
+            popularEntries.maxOfOrNull { it.unitPrice() } ?: 0.0
           }
           usingWheelFree -> {
-            cartEntries.maxOfOrNull { it.menuItem.price } ?: 0.0
+            cartEntries.maxOfOrNull { it.unitPrice() } ?: 0.0
           }
           else -> 0.0
         }
@@ -982,10 +982,10 @@ class CafeRepository(
     }
   }
 
-  suspend fun cancelPendingOrder(orderId: String): Result<Unit> {
+  suspend fun cancelPendingOrder(orderId: String): Result<OrderRewardRestoreUpdate?> {
     var path = "Orders/$orderId"
     return try {
-      requireUserId()
+      val uid = requireUserId()
       require(orderId.isNotBlank()) { "Order ID required" }
       val ref = db.collection("Orders").document(orderId)
       path = ref.path
@@ -995,23 +995,109 @@ class CafeRepository(
           snap.toObject(CafeOrder::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
         } else {
           null
+        } ?: return Result.failure(IllegalStateException("لم يتم العثور على الطلب."))
+
+      if (existingOrder.userId != uid) {
+        return Result.failure(IllegalStateException("لا يمكنك إلغاء طلب مستخدم آخر."))
+      }
+      val previousStatus = OrderStatus.fromRaw(existingOrder.status)
+      if (previousStatus != OrderStatus.PENDING) {
+        return Result.failure(IllegalStateException("لا يمكن إلغاء الطلب بعد بدء تحضيره."))
+      }
+
+      val userRef = db.collection("Users").document(uid)
+      path = userRef.path
+      val userSnap = userRef.get().await()
+      val currentUser =
+        if (userSnap.exists()) {
+          userSnap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        } else {
+          null
         }
-      ref.update(
-        mapOf(
+      val rewardRestore =
+        if (currentUser != null) {
+          OrderDiscountRestorePolicy.evaluateOnCancel(
+            currentUser = currentUser,
+            order = existingOrder,
+            previousStatus = previousStatus,
+            newStatus = OrderStatus.CANCELLED,
+          )
+        } else {
+          null
+        }
+
+      val couponRef = db.collection("LoyaltyCoupons").document(uid)
+      val existingCoupon =
+        if (rewardRestore?.restoreLoyaltyFreeDrink == true) {
+          path = couponRef.path
+          val couponSnap = couponRef.get().await()
+          if (couponSnap.exists()) {
+            couponSnap.toObject(LoyaltyCoupon::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+          } else {
+            null
+          }
+        } else {
+          null
+        }
+
+      val batch = db.batch()
+      val orderUpdates =
+        mutableMapOf<String, Any>(
           "status" to OrderStatus.CANCELLED.name,
           "updatedAt" to FieldValue.serverTimestamp(),
         )
-      ).await()
+      if (rewardRestore?.didRestoreAny == true) {
+        orderUpdates["rewardsRestoredOnCancel"] = true
+      }
+      batch.update(ref, orderUpdates)
+
+      if (currentUser != null && rewardRestore != null && rewardRestore.didRestoreAny) {
+        val userUpdates =
+          mutableMapOf<String, Any>(
+            "lastOrderId" to orderId,
+            "lastOrderStatus" to OrderStatus.CANCELLED.name,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+        if (rewardRestore.restoredWheelDiscountPercent > 0L) {
+          if (rewardRestore.activeDiscountPercent != currentUser.activeDiscountPercent) {
+            userUpdates["activeDiscountPercent"] = rewardRestore.activeDiscountPercent
+          }
+          if (rewardRestore.discountGrantedAt != null && rewardRestore.discountGrantedAt != currentUser.discountGrantedAt) {
+            userUpdates["discountGrantedAt"] = rewardRestore.discountGrantedAt
+          }
+        }
+        if (rewardRestore.restoredReferralDiscountPercent > 0L) {
+          userUpdates["referralDiscountPercent"] = rewardRestore.referralDiscountPercent
+        }
+        if (rewardRestore.restoredWheelFreeDrink) {
+          userUpdates["freeDrinkCredits"] = rewardRestore.freeDrinkCredits
+        }
+        batch.update(userRef, userUpdates)
+      }
+
+      if (rewardRestore?.restoreLoyaltyFreeDrink == true && existingCoupon != null) {
+        batch.update(
+          couponRef,
+          mapOf(
+            "freeDrinksAvailable" to (existingCoupon.freeDrinksAvailable + 1L).coerceAtMost(100L),
+            "totalRedeemed" to (existingCoupon.totalRedeemed - 1L).coerceAtLeast(0L),
+            "updatedAt" to FieldValue.serverTimestamp(),
+          ),
+        )
+      }
+
+      path = ref.path
+      batch.commit().await()
 
       val notifRef = db.collection("Notifications").document()
       path = notifRef.path
-      val customerName = existingOrder?.customerName?.ifBlank { "أحد الزبائن" } ?: "أحد الزبائن"
+      val customerName = existingOrder.customerName.ifBlank { "أحد الزبائن" }
       val locationTag =
         listOfNotNull(
-          existingOrder?.shopName?.takeIf { it.isNotBlank() },
-          existingOrder?.floor?.takeIf { it.isNotBlank() }?.let { "طابق $it" },
+          existingOrder.shopName.takeIf { it.isNotBlank() },
+          existingOrder.floor.takeIf { it.isNotBlank() }?.let { "طابق $it" },
         ).joinToString(" • ")
-      val summary = existingOrder?.itemsSummary?.ifBlank { "طلب معلق" } ?: "طلب معلق"
+      val summary = existingOrder.itemsSummary.ifBlank { "طلب معلق" }
       val body =
         if (locationTag.isNotBlank()) "تم إلغاء الطلب ($summary) — $locationTag"
         else "تم إلغاء الطلب ($summary) من قِبل الزبون."
@@ -1027,7 +1113,36 @@ class CafeRepository(
         )
       ).await()
 
-      Result.success(Unit)
+      if (rewardRestore?.didRestoreAny == true) {
+        val restoredParts = buildList {
+          if (rewardRestore.restoredWheelDiscountPercent > 0L) {
+            add("حسم ${rewardRestore.restoredWheelDiscountPercent}% ضمن مدة صلاحيته")
+          }
+          if (rewardRestore.restoredReferralDiscountPercent > 0L) {
+            add("حسم الدعوة ${rewardRestore.restoredReferralDiscountPercent}%")
+          }
+          if (rewardRestore.restoredWheelFreeDrink || rewardRestore.restoreLoyaltyFreeDrink) {
+            add("رصيد المشروب المجاني")
+          }
+        }
+        if (restoredParts.isNotEmpty()) {
+          val restoreNotifRef = db.collection("Notifications").document()
+          path = restoreNotifRef.path
+          restoreNotifRef.set(
+            mapOf(
+              "recipientId" to uid,
+              "title" to "تمت إعادة مكافأتك بعد إلغاء الطلب".take(100),
+              "body" to "تم إلغاء طلبك وإعادة ${restoredParts.joinToString(" و ")} إلى حسابك للاستخدام مرة أخرى.".take(400),
+              "type" to NotificationType.LOYALTY_REWARD.name,
+              "orderId" to orderId,
+              "read" to false,
+              "createdAt" to FieldValue.serverTimestamp(),
+            )
+          ).await()
+        }
+      }
+
+      Result.success(rewardRestore)
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {

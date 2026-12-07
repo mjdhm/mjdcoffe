@@ -1355,4 +1355,170 @@ test("Orders accept discount tracking fields and admin cancellation restores use
   );
 });
 
+test("Customer cancelling PENDING order atomically restores consumed discounts & free drinks within rules", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const discountGranted = pastDate(3600000); // 1 hour ago
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("Users").doc(ALICE_UID).set(
+      validUserPayload(ALICE_UID, {
+        activeDiscountPercent: 0,
+        referralDiscountPercent: 0,
+        freeDrinkCredits: 0,
+      })
+    );
+    await db.collection("LoyaltyCoupons").doc(ALICE_UID).set(
+      validLoyaltyPayload(ALICE_UID, {
+        stampsCount: 10,
+        freeDrinksAvailable: 0,
+        totalRedeemed: 1,
+      })
+    );
+    await db.collection("Orders").doc("ord_cust_restore_1").set({
+      userId: ALICE_UID,
+      customerName: "Alice Roast",
+      customerPhone: "+15550101",
+      shopName: "متجر النور",
+      floor: "1",
+      items: [{ menuItemId: "m1", name: "سبانيش لاتيه (دبل)", unitPrice: 360, quantity: 1 }],
+      itemsSummary: "1× سبانيش لاتيه (دبل)",
+      subtotal: 360,
+      discountAmount: 108,
+      totalAmount: 252,
+      note: "سكر وسط",
+      status: "PENDING",
+      paymentStatus: "ON_TAB",
+      usedFreeDrink: true,
+      statusNote: "",
+      appliedWheelDiscountPercent: 20,
+      appliedWheelDiscountGrantedAt: discountGranted,
+      appliedReferralDiscountPercent: 10,
+      usedWheelFreeDrink: true,
+      usedLoyaltyFreeDrink: true,
+      rewardsRestoredOnCancel: false,
+      createdAt: pastDate(2000),
+      updatedAt: pastDate(2000),
+    });
+  });
+
+  // Forgery: customer cannot restore rewards with a fake timestamp or unconsumed higher discount
+  const forgedBatch = aliceDb.batch();
+  forgedBatch.update(aliceDb.collection("Orders").doc("ord_cust_restore_1"), {
+    status: "CANCELLED",
+    rewardsRestoredOnCancel: true,
+    updatedAt: pastDate(200),
+  });
+  forgedBatch.update(aliceDb.collection("Users").doc(ALICE_UID), {
+    lastOrderId: "ord_cust_restore_1",
+    lastOrderStatus: "CANCELLED",
+    activeDiscountPercent: 50, // forged higher than 20
+    discountGrantedAt: pastDate(100), // forged newer timestamp
+    updatedAt: pastDate(200),
+  });
+  await assertFails(forgedBatch.commit());
+
+  // Valid atomic customer cancel batch restores wheel discount (preserving original grantedAt), referral discount, wheel free drink, and loyalty coupon
+  const validBatch = aliceDb.batch();
+  validBatch.update(aliceDb.collection("Orders").doc("ord_cust_restore_1"), {
+    status: "CANCELLED",
+    rewardsRestoredOnCancel: true,
+    updatedAt: pastDate(150),
+  });
+  validBatch.update(aliceDb.collection("Users").doc(ALICE_UID), {
+    lastOrderId: "ord_cust_restore_1",
+    lastOrderStatus: "CANCELLED",
+    activeDiscountPercent: 20,
+    discountGrantedAt: discountGranted,
+    referralDiscountPercent: 10,
+    freeDrinkCredits: 1,
+    updatedAt: pastDate(150),
+  });
+  validBatch.update(aliceDb.collection("LoyaltyCoupons").doc(ALICE_UID), {
+    freeDrinksAvailable: 1,
+    totalRedeemed: 0,
+    updatedAt: pastDate(150),
+  });
+  await assertSucceeds(validBatch.commit());
+
+  // Customer creates own LOYALTY_REWARD notification tied to the restored cancelled order
+  await assertSucceeds(
+    aliceDb.collection("Notifications").doc("n_cust_restore_1").set({
+      recipientId: ALICE_UID,
+      title: "تمت إعادة مكافأتك بعد إلغاء الطلب",
+      body: "تمت إعادة حسم 20% ضمن مدة صلاحيته",
+      type: "LOYALTY_REWARD",
+      orderId: "ord_cust_restore_1",
+      read: false,
+      createdAt: pastDate(100),
+    })
+  );
+
+  // Double-restore attempt on the already-cancelled/restored order must fail
+  await assertFails(
+    aliceDb.collection("Users").doc(ALICE_UID).update({
+      lastOrderId: "ord_cust_restore_1",
+      lastOrderStatus: "CANCELLED",
+      freeDrinkCredits: 2,
+      updatedAt: pastDate(50),
+    })
+  );
+
+  // Customer cannot forge a LOYALTY_REWARD notification for a non-restored order
+  await aliceDb.collection("Orders").doc("ord_plain_1").set(validOrderPayload(ALICE_UID));
+  await assertFails(
+    aliceDb.collection("Notifications").doc("n_cust_restore_bad").set({
+      recipientId: ALICE_UID,
+      title: "مكافأة وهمية",
+      body: "محاولة غير صالحة",
+      type: "LOYALTY_REWARD",
+      orderId: "ord_plain_1",
+      read: false,
+      createdAt: pastDate(50),
+    })
+  );
+
+  // Loyalty-free-drink-only order cancel (with null discountGrantedAt on Users doc) restores coupon cleanly
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("Users").doc(BOB_UID).set({
+      ...validUserPayload(BOB_UID),
+      discountGrantedAt: null,
+      referralDiscountPercent: null,
+    });
+    await db.collection("LoyaltyCoupons").doc(BOB_UID).set(
+      validLoyaltyPayload(BOB_UID, {
+        stampsCount: 10,
+        freeDrinksAvailable: 0,
+        totalRedeemed: 2,
+      })
+    );
+    await db.collection("Orders").doc("ord_bob_loyalty").set({
+      ...validOrderPayload(BOB_UID),
+      usedFreeDrink: true,
+      usedLoyaltyFreeDrink: true,
+      rewardsRestoredOnCancel: false,
+    });
+  });
+
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const bobBatch = bobDb.batch();
+  bobBatch.update(bobDb.collection("Orders").doc("ord_bob_loyalty"), {
+    status: "CANCELLED",
+    rewardsRestoredOnCancel: true,
+    updatedAt: pastDate(100),
+  });
+  bobBatch.update(bobDb.collection("Users").doc(BOB_UID), {
+    lastOrderId: "ord_bob_loyalty",
+    lastOrderStatus: "CANCELLED",
+    updatedAt: pastDate(100),
+  });
+  bobBatch.update(bobDb.collection("LoyaltyCoupons").doc(BOB_UID), {
+    freeDrinksAvailable: 1,
+    totalRedeemed: 1,
+    updatedAt: pastDate(100),
+  });
+  await assertSucceeds(bobBatch.commit());
+});
+
 

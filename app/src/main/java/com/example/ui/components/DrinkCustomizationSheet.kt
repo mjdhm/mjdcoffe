@@ -105,6 +105,10 @@ fun DrinkCustomizationSheet(
         )
       }
     }
+  val effectiveUnitPrice =
+    remember(item.price, summaryText) {
+      DrinkCustomizationLogic.effectiveUnitPrice(item.price, summaryText)
+    }
 
   ModalBottomSheet(
     onDismissRequest = onDismiss,
@@ -150,7 +154,7 @@ fun DrinkCustomizationSheet(
             style = MaterialTheme.typography.titleLarge,
           )
           Text(
-            text = CafeFormatters.formatPrice(item.price, currencyLabel),
+            text = CafeFormatters.formatPrice(effectiveUnitPrice, currencyLabel),
             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
             color = MaterialTheme.colorScheme.primary,
           )
@@ -181,6 +185,11 @@ fun DrinkCustomizationSheet(
           Text(
             text = "الحجم",
             style = MaterialTheme.typography.titleMedium,
+          )
+          Text(
+            text = "عادي بالسعر المسجل (${CafeFormatters.formatPrice(item.price, currencyLabel)}) • دبل يضاعف السعر (${CafeFormatters.formatPrice(item.price * 2.0, currencyLabel)})",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
           FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -371,7 +380,7 @@ fun DrinkCustomizationSheet(
           Text(
             text =
               when {
-                cafeOpen -> "$confirmActionLabel • ${CafeFormatters.formatPrice(item.price * quantity, currencyLabel)}"
+                cafeOpen -> "$confirmActionLabel • ${CafeFormatters.formatPrice(effectiveUnitPrice * quantity, currencyLabel)}"
                 statusNoticeVisible -> "المقهى مغلق حالياً"
                 else -> "استقبال الطلبات متوقف حالياً"
               },

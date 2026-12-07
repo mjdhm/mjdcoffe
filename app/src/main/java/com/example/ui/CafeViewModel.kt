@@ -623,11 +623,34 @@ class CafeViewModel(
   fun cancelOrder(orderId: String) {
     viewModelScope.launch {
       val res = repository.cancelPendingOrder(orderId)
-      if (res.isSuccess) {
-        _snackbarEvents.tryEmit("تم إلغاء الطلب")
-      } else {
-        _snackbarEvents.tryEmit(res.exceptionOrNull()?.message ?: "تعذر إلغاء الطلب")
-      }
+      res.fold(
+        onSuccess = { restore ->
+          val msg =
+            when {
+              restore?.didRestoreAny == true -> {
+                val parts = buildList {
+                  if (restore.restoredWheelDiscountPercent > 0L) {
+                    add("حسم ${restore.restoredWheelDiscountPercent}%")
+                  }
+                  if (restore.restoredReferralDiscountPercent > 0L) {
+                    add("حسم الدعوة ${restore.restoredReferralDiscountPercent}%")
+                  }
+                  if (restore.restoredWheelFreeDrink || restore.restoreLoyaltyFreeDrink) {
+                    add("المشروب المجاني")
+                  }
+                }
+                "تم إلغاء الطلب وإعادة ${parts.joinToString(" و ")} إلى حسابك للاستخدام ضمن مدة صلاحيته"
+              }
+              (restore?.expiredWheelDiscountPercent ?: 0L) > 0L ->
+                "تم إلغاء الطلب (انتهت مدة صلاحية الحسم السابق)"
+              else -> "تم إلغاء الطلب"
+            }
+          _snackbarEvents.tryEmit(msg)
+        },
+        onFailure = { error ->
+          _snackbarEvents.tryEmit(error.message ?: "تعذر إلغاء الطلب")
+        },
+      )
     }
   }
 

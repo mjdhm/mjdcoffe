@@ -467,12 +467,12 @@ class UserRequestedFeaturesTest {
   fun drinkCustomizationManualNoteAndMessageUnreadCountWorkProperly() {
     val drinkSummary =
       DrinkCustomizationLogic.buildDrinkSummary(
-        size = "كبير",
+        size = "دبل",
         sugar = "سكر خفيف",
         extras = setOf("شوت إضافي"),
         customNote = "مع رشة قرفة إضافية",
       )
-    assertTrue(drinkSummary.contains("كبير"))
+    assertTrue(drinkSummary.contains("دبل"))
     assertTrue(drinkSummary.contains("مع رشة قرفة إضافية"))
 
     val pastrySummary =
@@ -721,5 +721,64 @@ class UserRequestedFeaturesTest {
         nowMs = nowMs,
       )
     assertFalse(nonCancel.didRestoreAny)
+  }
+
+  @Test
+  fun customerCancelOrderRestoresEarnedRewardsWithinValidityWindow() {
+    val nowMs = 1_710_000_000_000L
+    val validGrantedAt = Timestamp(Date(nowMs - 4L * 60L * 60L * 1000L))
+    val expiredGrantedAt = Timestamp(Date(nowMs - 25L * 60L * 60L * 1000L))
+    val customer = UserProfile(userId = "cust_cancel_1", fullName = "ريم")
+
+    // Active wheel + referral + loyalty free drink restored on customer cancel
+    val pendingOrder =
+      CafeOrder(
+        id = "ord_cust_1",
+        userId = "cust_cancel_1",
+        status = OrderStatus.PENDING.name,
+        appliedWheelDiscountPercent = 15L,
+        appliedWheelDiscountGrantedAt = validGrantedAt,
+        appliedReferralDiscountPercent = 20L,
+        usedLoyaltyFreeDrink = true,
+        rewardsRestoredOnCancel = false,
+      )
+    val result =
+      OrderDiscountRestorePolicy.evaluateOnCancel(
+        currentUser = customer,
+        order = pendingOrder,
+        previousStatus = OrderStatus.PENDING,
+        newStatus = OrderStatus.CANCELLED,
+        nowMs = nowMs,
+      )
+    assertTrue(result.didRestoreAny)
+    assertEquals(15L, result.restoredWheelDiscountPercent)
+    assertEquals(15L, result.activeDiscountPercent)
+    assertEquals(validGrantedAt, result.discountGrantedAt)
+    assertEquals(20L, result.restoredReferralDiscountPercent)
+    assertEquals(20L, result.referralDiscountPercent)
+    assertTrue(result.restoreLoyaltyFreeDrink)
+    assertEquals(0L, result.expiredWheelDiscountPercent)
+
+    // Expired wheel discount is rejected even when customer cancels
+    val expiredWheelOrder =
+      CafeOrder(
+        id = "ord_cust_exp",
+        userId = "cust_cancel_1",
+        status = OrderStatus.PENDING.name,
+        appliedWheelDiscountPercent = 25L,
+        appliedWheelDiscountGrantedAt = expiredGrantedAt,
+      )
+    val expiredResult =
+      OrderDiscountRestorePolicy.evaluateOnCancel(
+        currentUser = customer,
+        order = expiredWheelOrder,
+        previousStatus = OrderStatus.PENDING,
+        newStatus = OrderStatus.CANCELLED,
+        nowMs = nowMs,
+      )
+    assertFalse(expiredResult.didRestoreAny)
+    assertEquals(0L, expiredResult.restoredWheelDiscountPercent)
+    assertEquals(0L, expiredResult.activeDiscountPercent)
+    assertEquals(25L, expiredResult.expiredWheelDiscountPercent)
   }
 }

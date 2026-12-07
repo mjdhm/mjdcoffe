@@ -27,14 +27,28 @@ object MenuLayoutLogic {
 }
 
 object DrinkCustomizationLogic {
-  val drinkSizes = listOf("عادي", "كبير")
+  const val DEFAULT_SIZE = "عادي"
+  const val DOUBLE_SIZE = "دبل"
+  val drinkSizes = listOf(DEFAULT_SIZE, DOUBLE_SIZE)
   val drinkSugarLevels = listOf("بدون سكر", "سكر خفيف", "سكر وسط", "سكر زيادة")
   val drinkExtras = listOf("حليب خالي الدسم", "شوت إضافي", "مثلج", "بدون ثلج")
   val pastryOptions = listOf("عادي", "ساخن", "صوص إضافي")
 
-  const val DEFAULT_SIZE = "عادي"
   const val DEFAULT_SUGAR = "سكر وسط"
   const val DEFAULT_PASTRY_OPTION = "عادي"
+
+  fun isDoubleSize(customizationSummary: String): Boolean {
+    if (customizationSummary.isBlank()) return false
+    return customizationSummary
+      .split('،', ',')
+      .any { it.trim() == DOUBLE_SIZE }
+  }
+
+  fun sizePriceMultiplier(customizationSummary: String): Double =
+    if (isDoubleSize(customizationSummary)) 2.0 else 1.0
+
+  fun effectiveUnitPrice(basePrice: Double, customizationSummary: String): Double =
+    basePrice * sizePriceMultiplier(customizationSummary)
 
   fun modeForCategory(
     category: String,

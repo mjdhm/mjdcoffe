@@ -278,7 +278,7 @@ class CartViewModel(
     }
 
     fun calculateSubtotal(entries: List<CartEntry>): Double =
-      entries.sumOf { it.menuItem.price * it.quantity }
+      entries.sumOf { it.lineTotal() }
 
     fun applyEntryCustomization(
       entries: List<CartEntry>,
@@ -334,10 +334,10 @@ class CartViewModel(
             // 10-orders loyalty free drink is strictly from the most popular / top products
             val popularEntries =
               entries.filter { com.example.data.PopularDrinkLogic.isPopularItem(it.menuItem, popularItemIds) }
-            popularEntries.maxOfOrNull { it.menuItem.price } ?: 0.0
+            popularEntries.maxOfOrNull { it.unitPrice() } ?: 0.0
           }
           usingWheelFree -> {
-            entries.maxOfOrNull { it.menuItem.price } ?: 0.0
+            entries.maxOfOrNull { it.unitPrice() } ?: 0.0
           }
           else -> 0.0
         }

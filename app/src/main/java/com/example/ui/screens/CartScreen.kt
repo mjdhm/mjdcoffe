@@ -434,7 +434,7 @@ fun CartOrderContent(
       horizontalArrangement = Arrangement.spacedBy(8.dp),
       verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-      listOf("سكر خفيف", "بدون ثلج", "ساخن جداً", "حليب إضافي").forEachIndexed { idx, preset ->
+      listOf("سكر وسط", "بدون سكر", "سكر زيادة").forEachIndexed { idx, preset ->
         AssistChip(
           onClick = { onQuickInstructionAdd(preset) },
           label = { Text(preset) },
@@ -797,7 +797,7 @@ private fun CartLineItemRow(
             }
           }
           Text(
-            text = "${CafeFormatters.formatPrice(entry.menuItem.price, currencyLabel)} للواحد",
+            text = "${CafeFormatters.formatPrice(entry.unitPrice(), currencyLabel)} للواحد",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -820,7 +820,7 @@ private fun CartLineItemRow(
         verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
         Text(
-          text = CafeFormatters.formatPrice(entry.menuItem.price * entry.quantity, currencyLabel),
+          text = CafeFormatters.formatPrice(entry.lineTotal(), currencyLabel),
           style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
           color = MaterialTheme.colorScheme.primary,
           modifier = Modifier.align(Alignment.CenterVertically),

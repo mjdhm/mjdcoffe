@@ -67,15 +67,47 @@ service cloud.firestore {
     }
 
     // --- ENTITY VALIDATION HELPERS ---
+    function isValidUserMeta(data) {
+      let lastOrderId = data.get('lastOrderId', null);
+      let lastOrderStatus = data.get('lastOrderStatus', null);
+      let lastSpinAt = data.get('lastSpinAt', null);
+      let spinCount = data.get('spinCount', null);
+      let lastFreeSpin = data.get('lastFreeDrinkSpinCount', null);
+      let discountGrantedAt = data.get('discountGrantedAt', null);
+      let referralDiscount = data.get('referralDiscountPercent', null);
+      let referralCode = data.get('referralCode', null);
+      let createdAt = data.get('createdAt', null);
+      return (lastOrderId == null || (lastOrderId is string && lastOrderId.size() <= 128)) &&
+             (lastOrderStatus == null || (lastOrderStatus is string && isValidOrderStatus(lastOrderStatus))) &&
+             (lastSpinAt == null || (lastSpinAt is timestamp && lastSpinAt <= request.time)) &&
+             (spinCount == null || (spinCount is int && spinCount >= 0 && spinCount <= 1000000)) &&
+             (lastFreeSpin == null || (lastFreeSpin is int && lastFreeSpin >= 0 && lastFreeSpin <= 1000000)) &&
+             (discountGrantedAt == null || (discountGrantedAt is timestamp && discountGrantedAt <= request.time)) &&
+             data.activeDiscountPercent is int && data.activeDiscountPercent >= 0 && data.activeDiscountPercent <= 100 &&
+             (referralDiscount == null || (referralDiscount is int && referralDiscount >= 0 && referralDiscount <= 100)) &&
+             data.freeDrinkCredits is int && data.freeDrinkCredits >= 0 && data.freeDrinkCredits <= 100 &&
+             (referralCode == null || (referralCode is string && (referralCode == '' || isValidReferralCodeId(referralCode)))) &&
+             (data.get('referredByCode', null) == null || (data.referredByCode is string && data.referredByCode.size() <= 16)) &&
+             (data.get('referredByUserId', null) == null || (data.referredByUserId is string && data.referredByUserId.size() <= 128)) &&
+             (data.get('customFieldValues', null) == null || (data.customFieldValues is map && data.customFieldValues.size() <= 20)) &&
+             (createdAt == null || (createdAt is timestamp && createdAt <= request.time)) &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     function isValidUser(data) {
+      let shopName = data.get('shopName', null);
+      let floor = data.get('floor', null);
+      let email = data.get('email', null);
+      let avatar = data.get('avatarImageUrl', null);
+      let fcm = data.get('fcmToken', null);
       return data.userId is string && isValidId(data.userId) &&
              data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 80 &&
              data.phone is string && data.phone.size() <= 24 &&
-             (!('shopName' in data) || data.shopName == null || (data.shopName is string && data.shopName.size() <= 80)) &&
-             (!('floor' in data) || data.floor == null || (data.floor is string && data.floor.size() <= 40)) &&
-             (!('email' in data) || data.email == null || (data.email is string && data.email.size() <= 120)) &&
-             (!('avatarImageUrl' in data) || data.avatarImageUrl == null || (data.avatarImageUrl is string && data.avatarImageUrl.size() <= 350000)) &&
-             (!('fcmToken' in data) || data.fcmToken == null || (data.fcmToken is string && data.fcmToken.size() <= 512)) &&
+             (shopName == null || (shopName is string && shopName.size() <= 80)) &&
+             (floor == null || (floor is string && floor.size() <= 40)) &&
+             (email == null || (email is string && email.size() <= 120)) &&
+             (avatar == null || (avatar is string && avatar.size() <= 350000)) &&
+             (fcm == null || (fcm is string && fcm.size() <= 512)) &&
              data.balance is number && data.balance >= -1000000 && data.balance <= 1000000 &&
              data.outstandingDues is number && data.outstandingDues >= 0 && data.outstandingDues <= 1000000 &&
              data.accountStatus is string && isValidAccountStatus(data.accountStatus) &&
@@ -83,21 +115,7 @@ service cloud.firestore {
              data.completedOrders is int && data.completedOrders >= 0 && data.completedOrders <= 1000000 &&
              data.recentOrderIds is list && data.recentOrderIds.size() <= 20 &&
              (data.recentOrderIds.size() == 0 || data.recentOrderIds[0] is string) &&
-             (!('lastOrderId' in data) || data.lastOrderId == null || (data.lastOrderId is string && data.lastOrderId.size() <= 128)) &&
-             (!('lastOrderStatus' in data) || data.lastOrderStatus == null || (data.lastOrderStatus is string && isValidOrderStatus(data.lastOrderStatus))) &&
-             (!('lastSpinAt' in data) || data.lastSpinAt == null || (data.lastSpinAt is timestamp && data.lastSpinAt <= request.time)) &&
-             (!('spinCount' in data) || data.spinCount == null || (data.spinCount is int && data.spinCount >= 0 && data.spinCount <= 1000000)) &&
-             (!('lastFreeDrinkSpinCount' in data) || data.lastFreeDrinkSpinCount == null || (data.lastFreeDrinkSpinCount is int && data.lastFreeDrinkSpinCount >= 0 && data.lastFreeDrinkSpinCount <= 1000000)) &&
-             (!('discountGrantedAt' in data) || data.discountGrantedAt == null || (data.discountGrantedAt is timestamp && data.discountGrantedAt <= request.time)) &&
-             data.activeDiscountPercent is int && data.activeDiscountPercent >= 0 && data.activeDiscountPercent <= 100 &&
-             (!('referralDiscountPercent' in data) || data.referralDiscountPercent == null || (data.referralDiscountPercent is int && data.referralDiscountPercent >= 0 && data.referralDiscountPercent <= 100)) &&
-             data.freeDrinkCredits is int && data.freeDrinkCredits >= 0 && data.freeDrinkCredits <= 100 &&
-             (!('referralCode' in data) || data.referralCode == null || (data.referralCode is string && (data.referralCode == '' || isValidReferralCodeId(data.referralCode)))) &&
-             (!('referredByCode' in data) || data.referredByCode == null || (data.referredByCode is string && data.referredByCode.size() <= 16)) &&
-             (!('referredByUserId' in data) || data.referredByUserId == null || (data.referredByUserId is string && data.referredByUserId.size() <= 128)) &&
-             (!('customFieldValues' in data) || data.customFieldValues == null || (data.customFieldValues is map && data.customFieldValues.size() <= 20)) &&
-             (!('createdAt' in data) || data.createdAt == null || (data.createdAt is timestamp && data.createdAt <= request.time)) &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             isValidUserMeta(data);
     }
 
     function isValidOrder(data) {
@@ -289,12 +307,13 @@ service cloud.firestore {
                        incoming().userId == existing().userId &&
                        (!('createdAt' in existing()) || existing().createdAt == null || incoming().createdAt == existing().createdAt) &&
                        isValidUser(incoming()) &&
-                       canUpdateUserWithDiff(userId, incoming().diff(existing()).affectedKeys());
+                       canUpdateUserWithDiff(userId);
 
       allow delete: if isValidId(userId) && isAdmin();
     }
 
-    function canUpdateUserWithDiff(userId, affected) {
+    function canUpdateUserWithDiff(userId) {
+      let affected = incoming().diff(existing()).affectedKeys();
       return (isAdmin() && affected.hasOnly([
         'fullName', 'phone', 'shopName', 'floor', 'email', 'avatarImageUrl', 'fcmToken',
         'balance', 'outstandingDues', 'accountStatus', 'totalOrders', 'completedOrders',
@@ -363,6 +382,18 @@ service cloud.firestore {
               )
             )
           )
+        ) ||
+        (
+          affected.hasOnly([
+            'lastOrderId', 'lastOrderStatus',
+            'activeDiscountPercent', 'discountGrantedAt', 'referralDiscountPercent', 'freeDrinkCredits', 'updatedAt'
+          ]) &&
+          'lastOrderId' in incoming() &&
+          incoming().lastOrderId is string &&
+          incoming().lastOrderId.size() >= 1 &&
+          incoming().lastOrderId.size() <= 128 &&
+          incoming().lastOrderStatus == 'CANCELLED' &&
+          canRestoreUserRewardsFromCancelledOrder(userId)
         )
       )) ||
       (
@@ -384,6 +415,54 @@ service cloud.firestore {
           )
         )
       );
+    }
+
+    function canRestoreUserRewardsFromCancelledOrder(userId) {
+      let orderId = incoming().lastOrderId;
+      let ordBefore = get(/databases/$(database)/documents/Orders/$(orderId)).data;
+      let ordAfter = getAfter(/databases/$(database)/documents/Orders/$(orderId)).data;
+      let inRef = incoming().get('referralDiscountPercent', null);
+      let exRef = existing().get('referralDiscountPercent', null);
+      let ordRef = ordBefore.get('appliedReferralDiscountPercent', 0);
+      let inGranted = incoming().get('discountGrantedAt', null);
+      let exGranted = existing().get('discountGrantedAt', null);
+      return exists(/databases/$(database)/documents/Orders/$(orderId)) &&
+             existsAfter(/databases/$(database)/documents/Orders/$(orderId)) &&
+             ordBefore.userId == userId &&
+             ordBefore.status == 'PENDING' &&
+             ordBefore.get('rewardsRestoredOnCancel', false) == false &&
+             ordAfter.userId == userId &&
+             ordAfter.status == 'CANCELLED' &&
+             ordAfter.rewardsRestoredOnCancel == true &&
+             (
+               (
+                 incoming().activeDiscountPercent == existing().activeDiscountPercent &&
+                 inGranted == exGranted
+               ) ||
+               (
+                 ordBefore.get('appliedWheelDiscountPercent', 0) is int &&
+                 ordBefore.get('appliedWheelDiscountPercent', 0) > 0 &&
+                 ordBefore.get('appliedWheelDiscountGrantedAt', null) is timestamp &&
+                 incoming().activeDiscountPercent == ordBefore.appliedWheelDiscountPercent &&
+                 inGranted == ordBefore.appliedWheelDiscountGrantedAt
+               )
+             ) &&
+             (
+               inRef == exRef ||
+               (
+                 ordRef is int &&
+                 ordRef > 0 &&
+                 inRef == ordRef &&
+                 (exRef == null || (exRef is int && ordRef >= exRef))
+               )
+             ) &&
+             (
+               incoming().freeDrinkCredits == existing().freeDrinkCredits ||
+               (
+                 ordBefore.get('usedWheelFreeDrink', false) == true &&
+                 incoming().freeDrinkCredits == existing().freeDrinkCredits + 1
+               )
+             );
     }
 
     // 3. Orders
@@ -419,15 +498,22 @@ service cloud.firestore {
                        isValidOrder(incoming()) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt && (
-                         (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
-                           'status', 'paymentStatus', 'statusNote', 'rewardsRestoredOnCancel', 'updatedAt'
-                         ])) ||
                          (
                            existing().userId == request.auth.uid &&
                            existing().status == 'PENDING' &&
                            incoming().status == 'CANCELLED' &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
-                         )
+                           (
+                             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) ||
+                             (
+                               (!('rewardsRestoredOnCancel' in existing()) || existing().rewardsRestoredOnCancel == false) &&
+                               incoming().rewardsRestoredOnCancel == true &&
+                               incoming().diff(existing()).affectedKeys().hasOnly(['status', 'rewardsRestoredOnCancel', 'updatedAt'])
+                             )
+                           )
+                         ) ||
+                         (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+                           'status', 'paymentStatus', 'statusNote', 'rewardsRestoredOnCancel', 'updatedAt'
+                         ]))
                        );
 
       allow delete: if isValidId(orderId) && isAdmin();
@@ -494,22 +580,51 @@ service cloud.firestore {
                        isValidLoyaltyCoupon(incoming()) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt && (
-                         (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
-                           'stampsCount', 'targetStamps', 'freeDrinksAvailable',
-                           'totalRedeemed', 'couponVisible', 'lastStampedOrderId', 'updatedAt'
-                         ])) ||
                          (
                            isOwner(userId) &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'freeDrinksAvailable', 'totalRedeemed', 'updatedAt'
                            ]) &&
-                           existing().freeDrinksAvailable >= 1 &&
-                           incoming().freeDrinksAvailable == existing().freeDrinksAvailable - 1 &&
-                           incoming().totalRedeemed == existing().totalRedeemed + 1
-                         )
+                           (
+                             (
+                               existing().freeDrinksAvailable >= 1 &&
+                               incoming().freeDrinksAvailable == existing().freeDrinksAvailable - 1 &&
+                               incoming().totalRedeemed == existing().totalRedeemed + 1
+                             ) ||
+                             (
+                               incoming().freeDrinksAvailable == existing().freeDrinksAvailable + 1 &&
+                               incoming().totalRedeemed == (existing().totalRedeemed >= 1 ? existing().totalRedeemed - 1 : 0) &&
+                               canRestoreLoyaltyCouponFromCancelledOrder(userId)
+                             )
+                           )
+                         ) ||
+                         (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+                           'stampsCount', 'targetStamps', 'freeDrinksAvailable',
+                           'totalRedeemed', 'couponVisible', 'lastStampedOrderId', 'updatedAt'
+                         ]))
                        );
 
       allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    function canRestoreLoyaltyCouponFromCancelledOrder(userId) {
+      let userAfter = getAfter(/databases/$(database)/documents/Users/$(userId)).data;
+      let orderId = userAfter.lastOrderId;
+      let ordBefore = get(/databases/$(database)/documents/Orders/$(orderId)).data;
+      let ordAfter = getAfter(/databases/$(database)/documents/Orders/$(orderId)).data;
+      return existsAfter(/databases/$(database)/documents/Users/$(userId)) &&
+             'lastOrderId' in userAfter &&
+             orderId is string &&
+             orderId.size() >= 1 &&
+             orderId.size() <= 128 &&
+             exists(/databases/$(database)/documents/Orders/$(orderId)) &&
+             existsAfter(/databases/$(database)/documents/Orders/$(orderId)) &&
+             ordBefore.userId == userId &&
+             ordBefore.status == 'PENDING' &&
+             (!('rewardsRestoredOnCancel' in ordBefore) || ordBefore.rewardsRestoredOnCancel == false) &&
+             ordBefore.usedLoyaltyFreeDrink == true &&
+             ordAfter.status == 'CANCELLED' &&
+             ordAfter.rewardsRestoredOnCancel == true;
     }
 
     // 6. CafeConfig (global live customization, start screen branding, about text & open/closed toggle)
@@ -581,6 +696,16 @@ service cloud.firestore {
                            (incoming().type == 'ORDER_STATUS' && incoming().orderId.size() >= 1)
                          )) ||
                          (isOwner(incoming().recipientId) && incoming().type == 'SPIN_READY' && incoming().read == false) ||
+                         (
+                           isOwner(incoming().recipientId) &&
+                           incoming().type == 'LOYALTY_REWARD' &&
+                           incoming().read == false &&
+                           incoming().orderId.size() >= 1 &&
+                           exists(/databases/$(database)/documents/Orders/$(incoming().orderId)) &&
+                           get(/databases/$(database)/documents/Orders/$(incoming().orderId)).data.userId == request.auth.uid &&
+                           get(/databases/$(database)/documents/Orders/$(incoming().orderId)).data.status == 'CANCELLED' &&
+                           get(/databases/$(database)/documents/Orders/$(incoming().orderId)).data.rewardsRestoredOnCancel == true
+                         ) ||
                          (
                            incoming().type == 'LOYALTY_REWARD' &&
                            incoming().read == false &&

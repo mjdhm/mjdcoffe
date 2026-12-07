@@ -47,6 +47,6 @@
     <string name="profile_expired_discount">انتهت صلاحية حسم دولاب الحظ بعد مرور 24 ساعة</string>
     <string name="profile_sign_out">تسجيل الخروج</string>
     <string name="cart_special_instructions_label">ملاحظات خاصة للطلب</string>
-    <string name="cart_special_instructions_placeholder">مثال: سكر وسط، حليب إضافي، بدون ثلج، توصيل سريع</string>
+    <string name="cart_special_instructions_placeholder">مثال: سكر وسط، بدون سكر، سكر زيادة</string>
     <string name="cart_special_instructions_helper">تُرسل مباشرة مع طلبك إلى الباريستا</string>
 </resources>

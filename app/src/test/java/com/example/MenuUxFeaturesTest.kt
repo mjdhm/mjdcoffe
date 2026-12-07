@@ -61,13 +61,18 @@ class MenuUxFeaturesTest {
   @Test
   fun cartEntry_separatesSameItemWithDifferentCustomizations() {
     val plain = CartEntry(menuItem = latte, quantity = 1)
-    val custom = CartEntry(menuItem = latte, quantity = 2, customizationSummary = "كبير، سكر خفيف")
+    val doubleCustom = CartEntry(menuItem = latte, quantity = 2, customizationSummary = "دبل، سكر خفيف")
+    val normalCustom = CartEntry(menuItem = latte, quantity = 1, customizationSummary = "سكر وسط")
 
     assertEquals("latte", plain.entryKey())
     assertEquals("سبانيش لاتيه", plain.displayName())
-    assertEquals("latte|كبير، سكر خفيف", custom.entryKey())
-    assertEquals("سبانيش لاتيه (كبير، سكر خفيف)", custom.displayName())
-    assertEquals(540.0, CartViewModel.calculateSubtotal(listOf(plain, custom)), 0.001)
+    assertEquals("latte|دبل، سكر خفيف", doubleCustom.entryKey())
+    assertEquals("سبانيش لاتيه (دبل، سكر خفيف)", doubleCustom.displayName())
+    assertEquals(180.0, plain.unitPrice(), 0.001)
+    assertEquals(180.0, normalCustom.unitPrice(), 0.001)
+    assertEquals(360.0, doubleCustom.unitPrice(), 0.001)
+    assertEquals(720.0, doubleCustom.lineTotal(), 0.001)
+    assertEquals(1080.0, CartViewModel.calculateSubtotal(listOf(plain, doubleCustom, normalCustom)), 0.001)
   }
 
   @Test
@@ -75,13 +80,18 @@ class MenuUxFeaturesTest {
     assertEquals(CustomizationMode.DRINK, DrinkCustomizationLogic.modeForCategory("إسبريسو"))
     assertEquals(CustomizationMode.PASTRY, DrinkCustomizationLogic.modeForCategory("معجنات"))
 
+    assertEquals(listOf("عادي", "دبل"), DrinkCustomizationLogic.drinkSizes)
+    assertEquals(1.0, DrinkCustomizationLogic.sizePriceMultiplier(""), 0.001)
+    assertEquals(1.0, DrinkCustomizationLogic.sizePriceMultiplier("سكر وسط"), 0.001)
+    assertEquals(2.0, DrinkCustomizationLogic.sizePriceMultiplier("دبل، سكر وسط"), 0.001)
+
     val drinkSummary =
       DrinkCustomizationLogic.buildDrinkSummary(
-        size = "كبير",
+        size = "دبل",
         sugar = "سكر خفيف",
         extras = setOf("مثلج", "شوت إضافي"),
       )
-    assertEquals("كبير، سكر خفيف، شوت إضافي، مثلج", drinkSummary)
+    assertEquals("دبل، سكر خفيف، شوت إضافي، مثلج", drinkSummary)
 
     val pastrySummary = DrinkCustomizationLogic.buildPastrySummary("ساخن")
     assertEquals("ساخن", pastrySummary)
@@ -144,7 +154,7 @@ class MenuUxFeaturesTest {
           listOf(
             OrderItem(
               menuItemId = "latte",
-              name = "سبانيش لاتيه (كبير، بدون سكر)",
+              name = "سبانيش لاتيه (دبل، بدون سكر)",
               unitPrice = 150.0, // older price
               quantity = 2,
             ),
@@ -167,8 +177,9 @@ class MenuUxFeaturesTest {
     val entry = resolution.entriesToAdd.first()
     assertEquals("latte", entry.menuItem.id)
     assertEquals(180.0, entry.menuItem.price, 0.001) // live menu price used
+    assertEquals(360.0, entry.unitPrice(), 0.001) // doubled live price for دبل
     assertEquals(2, entry.quantity)
-    assertEquals("كبير، بدون سكر", entry.customizationSummary)
+    assertEquals("دبل، بدون سكر", entry.customizationSummary)
     assertEquals(listOf("موكا مثلج"), resolution.unavailableNames)
   }
 
@@ -184,13 +195,13 @@ class MenuUxFeaturesTest {
   fun drinkCustomizationLogic_parsesSummaryForCartEditing() {
     val rawDrink =
       DrinkCustomizationLogic.buildDrinkSummary(
-        size = "كبير",
+        size = "دبل",
         sugar = "سكر خفيف",
         extras = setOf("مثلج", "شوت إضافي"),
         customNote = "بدون كراميل",
       )
     val parsedDrink = DrinkCustomizationLogic.parseSummary(rawDrink, CustomizationMode.DRINK)
-    assertEquals("كبير", parsedDrink.size)
+    assertEquals("دبل", parsedDrink.size)
     assertEquals("سكر خفيف", parsedDrink.sugar)
     assertEquals(setOf("شوت إضافي", "مثلج"), parsedDrink.extras)
     assertEquals("بدون كراميل", parsedDrink.customNote)
@@ -218,27 +229,27 @@ class MenuUxFeaturesTest {
         entries = listOf(plain, other),
         entryKey = plain.entryKey(),
         newQuantity = 3,
-        newCustomizationSummary = "كبير، سكر خفيف",
+        newCustomizationSummary = "دبل، سكر خفيف",
       )
     assertEquals(2, updated.size)
-    assertEquals("latte|كبير، سكر خفيف", updated[0].entryKey())
+    assertEquals("latte|دبل، سكر خفيف", updated[0].entryKey())
     assertEquals(3, updated[0].quantity)
-    assertEquals("كبير، سكر خفيف", updated[0].customizationSummary)
+    assertEquals("دبل، سكر خفيف", updated[0].customizationSummary)
     assertEquals("croissant", updated[1].entryKey())
 
     // Customizing a plain item to match an already-customized item merges quantities cleanly
     val existingCustom =
-      CartEntry(menuItem = latte, quantity = 1, customizationSummary = "كبير، سكر خفيف")
+      CartEntry(menuItem = latte, quantity = 1, customizationSummary = "دبل، سكر خفيف")
     val merged =
       CartViewModel.applyEntryCustomization(
         entries = listOf(existingCustom, plain),
         entryKey = plain.entryKey(),
         newQuantity = 2,
-        newCustomizationSummary = "كبير، سكر خفيف",
+        newCustomizationSummary = "دبل، سكر خفيف",
       )
     assertEquals(1, merged.size)
     assertEquals(3, merged[0].quantity)
-    assertEquals("كبير، سكر خفيف", merged[0].customizationSummary)
+    assertEquals("دبل، سكر خفيف", merged[0].customizationSummary)
   }
 
   @Test

@@ -138,6 +138,21 @@ object OrderDiscountRestorePolicy {
     previousStatus: OrderStatus,
     newStatus: OrderStatus,
     nowMs: Long = System.currentTimeMillis(),
+  ): OrderRewardRestoreUpdate =
+    evaluateOnCancel(
+      currentUser = currentUser,
+      order = order,
+      previousStatus = previousStatus,
+      newStatus = newStatus,
+      nowMs = nowMs,
+    )
+
+  fun evaluateOnCancel(
+    currentUser: UserProfile,
+    order: CafeOrder,
+    previousStatus: OrderStatus,
+    newStatus: OrderStatus,
+    nowMs: Long = System.currentTimeMillis(),
   ): OrderRewardRestoreUpdate {
     val existingValidWheel = CafeFormatters.effectiveDiscountPercent(currentUser, nowMs)
     val existingGrantedAt = if (existingValidWheel > 0L) currentUser.discountGrantedAt else null
@@ -775,6 +790,11 @@ data class CartEntry(
     val clean = customizationSummary.trim()
     return if (clean.isEmpty()) menuItem.name else "${menuItem.name} ($clean)"
   }
+
+  fun unitPrice(): Double =
+    DrinkCustomizationLogic.effectiveUnitPrice(menuItem.price, customizationSummary)
+
+  fun lineTotal(): Double = unitPrice() * quantity
 }
 
 sealed interface UiState<out T> {

@@ -198,4 +198,56 @@ class CartPricingTest {
     assertEquals(80.0, referralAfterWheelExpiry.discountAmount, 0.001)
     assertEquals(320.0, referralAfterWheelExpiry.totalAmount, 0.001)
   }
+
+  @Test
+  fun calculatePricing_doublesPriceForDoubleSizeAndSupportsQuickSugarNotes() {
+    val entries =
+      listOf(
+        CartEntry(menuItem = latte, quantity = 2, customizationSummary = "دبل، سكر وسط"), // 2 * 300 = 600
+        CartEntry(menuItem = croissant, quantity = 1, customizationSummary = ""), // 100
+      )
+    assertEquals(700.0, CartViewModel.calculateSubtotal(entries), 0.001)
+
+    // Wheel 10% discount applies to doubled subtotal (10% of 700 = 70)
+    val nowMs = 1_700_000_000_000L
+    val user =
+      UserProfile(
+        userId = "u_double",
+        activeDiscountPercent = 10L,
+        discountGrantedAt = Timestamp(Date(nowMs - 60_000L)),
+        freeDrinkCredits = 1L,
+      )
+    val percentSummary =
+      CartViewModel.calculatePricing(
+        entries = entries,
+        userProfile = user,
+        loyaltyCoupon = null,
+        redeemLoyaltyDrink = false,
+        redeemWheelFreeDrink = false,
+        applyWheelDiscount = true,
+        nowMs = nowMs,
+      )
+    assertEquals(700.0, percentSummary.subtotal, 0.001)
+    assertEquals(70.0, percentSummary.discountAmount, 0.001)
+    assertEquals(630.0, percentSummary.totalAmount, 0.001)
+
+    // Wheel free drink covers the effective doubled unitPrice (300)
+    val freeDrinkSummary =
+      CartViewModel.calculatePricing(
+        entries = entries,
+        userProfile = user,
+        loyaltyCoupon = null,
+        redeemLoyaltyDrink = false,
+        redeemWheelFreeDrink = true,
+        applyWheelDiscount = false,
+        nowMs = nowMs,
+      )
+    assertEquals(300.0, freeDrinkSummary.discountAmount, 0.001)
+    assertEquals(400.0, freeDrinkSummary.totalAmount, 0.001)
+
+    val note1 = CartViewModel.appendInstructionChip("", "سكر وسط")
+    val note2 = CartViewModel.appendInstructionChip(note1, "بدون سكر")
+    val note3 = CartViewModel.appendInstructionChip(note2, "سكر زيادة")
+    assertEquals("سكر وسط، بدون سكر، سكر زيادة", note3)
+  }
 }
