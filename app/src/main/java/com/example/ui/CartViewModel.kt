@@ -129,12 +129,15 @@ class CartViewModel(
     entryKey: String,
     quantity: Int,
     customizationSummary: String,
+    notify: Boolean = false,
   ) {
     val current = _selectedItems.value
     val existing = current.firstOrNull { it.entryKey() == entryKey } ?: return
     val updated = applyEntryCustomization(current, entryKey, quantity, customizationSummary)
     _selectedItems.value = updated
-    _orderFeedback.tryEmit("تم تحديث تخصيص ${existing.menuItem.name}")
+    if (notify) {
+      _orderFeedback.tryEmit("تم تحديث خيارات ${existing.menuItem.name}")
+    }
   }
 
   private fun upsertCartEntry(list: MutableList<CartEntry>, entry: CartEntry) {

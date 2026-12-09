@@ -584,26 +584,30 @@ object PopularDrinkLogic {
   fun isPopularItem(
     item: MenuItem,
     popularItemIds: Set<String> = emptySet(),
-  ): Boolean = item.featured || item.id in popularItemIds
+  ): Boolean = item.id in popularItemIds
 
   fun resolvePopularItemIds(
     menuItems: List<MenuItem>,
     orders: List<CafeOrder>,
     limit: Int = 8,
   ): Set<String> {
-    if (menuItems.isEmpty()) return emptySet()
+    if (menuItems.isEmpty() || orders.isEmpty()) return emptySet()
     val (countsById, countsByName) = countNonCancelledOrderItems(orders)
 
     return menuItems
       .asSequence()
       .filter { it.available }
+      .map { item ->
+        val count = countsById[item.id] ?: countsByName[itemKey(item)] ?: 0
+        item to count
+      }
+      .filter { (_, count) -> count > 0 }
       .sortedWith(
-        compareByDescending<MenuItem> { it.featured }
-          .thenByDescending { countsById[it.id] ?: countsByName[itemKey(it)] ?: 0 }
-          .thenBy { it.sortOrder }
+        compareByDescending<Pair<MenuItem, Int>> { it.second }
+          .thenBy { it.first.sortOrder }
       )
       .take(limit)
-      .map { it.id }
+      .map { it.first.id }
       .toSet()
   }
 

@@ -106,6 +106,7 @@ import kotlinx.coroutines.isActive
 import com.example.ui.components.CafeImage
 import com.example.ui.components.CafeStatusPill
 import com.example.ui.components.CafeWorkingHoursPill
+import com.example.ui.components.DrinkCustomizationSheet
 import com.example.ui.components.RealTimeOrderTrackingSection
 
 private const val ALL_CATEGORY_LABEL = "الكل"
@@ -135,6 +136,7 @@ fun CustomerMenuScreen(
   var selectedCategory by remember { mutableStateOf(ALL_CATEGORY_LABEL) }
   var searchQuery by remember { mutableStateOf("") }
   var activeLayoutMode by remember(layoutMode) { mutableStateOf(layoutMode) }
+  var selectedProductForDetails by remember { mutableStateOf<MenuItem?>(null) }
 
   val totalCartCount = remember(cart) { cart.sumOf { it.quantity } }
   val cartQuantitiesByItemId =
@@ -394,6 +396,7 @@ fun CustomerMenuScreen(
                       recommendation = rec,
                       currencyLabel = cafeConfig.currencyLabel,
                       cafeOpen = cafeConfig.open,
+                      onOpenProduct = { selectedProductForDetails = rec.item },
                       onAddToCart = onAddToCart,
                       onToggleFavorite = onToggleFavorite,
                     )
@@ -547,7 +550,7 @@ fun CustomerMenuScreen(
                 ) {
                   rowItems.forEach { menuItem ->
                     val qtyInCart = cartQuantitiesByItemId[menuItem.id] ?: 0
-                    val isPopular = menuItem.featured || menuItem.id in popularItemIds
+                    val isPopular = menuItem.id in popularItemIds
                     MenuGridItemWrapper(
                       item = menuItem,
                       currencyLabel = cafeConfig.currencyLabel,
@@ -555,6 +558,7 @@ fun CustomerMenuScreen(
                       quantityInCart = qtyInCart,
                       isFavorite = menuItem.id in favoriteIds,
                       isPopular = isPopular,
+                      onOpenProduct = { selectedProductForDetails = menuItem },
                       onToggleFavorite = onToggleFavorite,
                       onAddToCart = onAddToCart,
                       onUpdateCartQuantity = onUpdateCartQuantity,
@@ -573,7 +577,7 @@ fun CustomerMenuScreen(
                 contentType = { "menu_list_item" },
               ) { menuItem ->
                 val qtyInCart = cartQuantitiesByItemId[menuItem.id] ?: 0
-                val isPopular = menuItem.featured || menuItem.id in popularItemIds
+                val isPopular = menuItem.id in popularItemIds
                 MenuListItemWrapper(
                   item = menuItem,
                   currencyLabel = cafeConfig.currencyLabel,
@@ -581,6 +585,7 @@ fun CustomerMenuScreen(
                   quantityInCart = qtyInCart,
                   isFavorite = menuItem.id in favoriteIds,
                   isPopular = isPopular,
+                  onOpenProduct = { selectedProductForDetails = menuItem },
                   onToggleFavorite = onToggleFavorite,
                   onAddToCart = onAddToCart,
                   onUpdateCartQuantity = onUpdateCartQuantity,
@@ -599,6 +604,22 @@ fun CustomerMenuScreen(
       onClick = onOpenCart,
       modifier = Modifier.align(Alignment.BottomCenter),
     )
+
+    val activeProduct = selectedProductForDetails
+    if (activeProduct != null) {
+      DrinkCustomizationSheet(
+        item = activeProduct,
+        menuCategories = cafeConfig.menuCategories,
+        currencyLabel = cafeConfig.currencyLabel,
+        cafeOpen = cafeConfig.open,
+        statusNoticeVisible = cafeConfig.statusNoticeVisible,
+        confirmActionLabel = "تأكيد الطلب",
+        onConfirmAdd = { qty, summary ->
+          onAddToCart(activeProduct, qty, summary)
+        },
+        onDismiss = { selectedProductForDetails = null },
+      )
+    }
   }
 }
 
@@ -919,6 +940,7 @@ private fun QuickRecommendationItem(
   recommendation: QuickDrinkRecommendation,
   currencyLabel: String,
   cafeOpen: Boolean,
+  onOpenProduct: () -> Unit,
   onAddToCart: (MenuItem, Int, String) -> Unit,
   onToggleFavorite: (String) -> Unit,
 ) {
@@ -928,6 +950,7 @@ private fun QuickRecommendationItem(
     recommendation = recommendation,
     currencyLabel = currencyLabel,
     cafeOpen = cafeOpen,
+    onOpenProduct = onOpenProduct,
     onQuickAdd = quickAddClick,
     onToggleFavorite = favClick,
   )
@@ -938,6 +961,7 @@ private fun QuickRecommendationCard(
   recommendation: QuickDrinkRecommendation,
   currencyLabel: String,
   cafeOpen: Boolean,
+  onOpenProduct: () -> Unit,
   onQuickAdd: () -> Unit,
   onToggleFavorite: () -> Unit,
 ) {
@@ -948,6 +972,8 @@ private fun QuickRecommendationCard(
     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
     modifier =
       Modifier.width(172.dp)
+        .clip(RoundedCornerShape(18.dp))
+        .clickable(onClick = onOpenProduct)
         .testTag("quick_rec_card_${item.id}"),
   ) {
     Column(
@@ -1149,6 +1175,7 @@ private fun MenuGridItemWrapper(
   quantityInCart: Int,
   isFavorite: Boolean,
   isPopular: Boolean,
+  onOpenProduct: () -> Unit,
   onToggleFavorite: (String) -> Unit,
   onAddToCart: (MenuItem, Int, String) -> Unit,
   onUpdateCartQuantity: ((String, Int) -> Unit)?,
@@ -1167,6 +1194,7 @@ private fun MenuGridItemWrapper(
     quantityInCart = quantityInCart,
     isFavorite = isFavorite,
     isPopular = isPopular,
+    onOpenProduct = onOpenProduct,
     onToggleFavorite = favClick,
     onAddToOrder = addClick,
     onUpdateQuantity = updateQty,
@@ -1182,6 +1210,7 @@ private fun MenuListItemWrapper(
   quantityInCart: Int,
   isFavorite: Boolean,
   isPopular: Boolean,
+  onOpenProduct: () -> Unit,
   onToggleFavorite: (String) -> Unit,
   onAddToCart: (MenuItem, Int, String) -> Unit,
   onUpdateCartQuantity: ((String, Int) -> Unit)?,
@@ -1199,6 +1228,7 @@ private fun MenuListItemWrapper(
     quantityInCart = quantityInCart,
     isFavorite = isFavorite,
     isPopular = isPopular,
+    onOpenProduct = onOpenProduct,
     onToggleFavorite = favClick,
     onAddToOrder = addClick,
     onUpdateCartQuantity = updateQty,
@@ -1213,6 +1243,7 @@ private fun MenuGridItemCard(
   quantityInCart: Int,
   isFavorite: Boolean,
   isPopular: Boolean = false,
+  onOpenProduct: () -> Unit = {},
   onToggleFavorite: () -> Unit,
   onAddToOrder: () -> Unit,
   onUpdateQuantity: ((delta: Int) -> Unit)? = null,
@@ -1224,6 +1255,8 @@ private fun MenuGridItemCard(
     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
     modifier =
       modifier
+        .clip(RoundedCornerShape(20.dp))
+        .clickable(onClick = onOpenProduct)
         .testTag("menu_item_grid_card_${item.id}"),
   ) {
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -1241,11 +1274,11 @@ private fun MenuGridItemCard(
           modifier = Modifier.fillMaxSize(),
         )
 
-        if (item.featured || isPopular) {
+        if (isPopular || item.featured) {
           Surface(
             color =
-              if (item.featured) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.94f)
-              else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.94f),
+              if (isPopular) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.94f)
+              else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.94f),
             shape = RoundedCornerShape(999.dp),
             modifier = Modifier.align(Alignment.TopStart).padding(6.dp),
           ) {
@@ -1256,16 +1289,16 @@ private fun MenuGridItemCard(
             ) {
               Icon(
                 imageVector = Icons.Filled.Star,
-                contentDescription = if (item.featured) "مميز" else "الأكثر طلباً",
-                tint = if (item.featured) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+                contentDescription = if (isPopular) "الأكثر طلباً لديك" else "مميز",
+                tint = if (isPopular) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
                 modifier = Modifier.size(12.dp),
               )
               Text(
-                text = if (item.featured) "مميز" else "الأكثر طلباً 🌟",
+                text = if (isPopular) "الأكثر طلباً لديك 🌟" else "مميز",
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                 color =
-                  if (item.featured) MaterialTheme.colorScheme.onSecondaryContainer
-                  else MaterialTheme.colorScheme.onPrimaryContainer,
+                  if (isPopular) MaterialTheme.colorScheme.onPrimaryContainer
+                  else MaterialTheme.colorScheme.onSecondaryContainer,
                 maxLines = 1,
               )
             }
@@ -1425,6 +1458,7 @@ fun MenuItemCard(
   quantityInCart: Int,
   isFavorite: Boolean = false,
   isPopular: Boolean = false,
+  onOpenProduct: () -> Unit = {},
   onToggleFavorite: () -> Unit = {},
   onAddToOrder: (Int) -> Unit,
   onUpdateCartQuantity: ((delta: Int) -> Unit)? = null,
@@ -1437,6 +1471,8 @@ fun MenuItemCard(
     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
     modifier =
       Modifier.fillMaxWidth()
+        .clip(RoundedCornerShape(20.dp))
+        .clickable(onClick = onOpenProduct)
         .testTag("menu_item_card_${item.id}"),
   ) {
     Column(modifier = Modifier.padding(12.dp)) {
@@ -1455,11 +1491,11 @@ fun MenuItemCard(
             horizontalArrangement = Arrangement.SpaceBetween,
           ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-              if (item.featured || isPopular) {
+              if (isPopular || item.featured) {
                 Icon(
                   imageVector = Icons.Filled.Star,
-                  contentDescription = if (item.featured) "مميز" else "الأكثر طلباً",
-                  tint = if (item.featured) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+                  contentDescription = if (isPopular) "الأكثر طلباً لديك" else "مميز",
+                  tint = if (isPopular) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
                   modifier = Modifier.size(16.dp),
                 )
                 Spacer(Modifier.width(4.dp))

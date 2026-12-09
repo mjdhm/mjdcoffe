@@ -31,7 +31,6 @@ object DrinkCustomizationLogic {
   const val DOUBLE_SIZE = "دبل"
   val drinkSizes = listOf(DEFAULT_SIZE, DOUBLE_SIZE)
   val drinkSugarLevels = listOf("بدون سكر", "سكر خفيف", "سكر وسط", "سكر زيادة")
-  val drinkExtras = listOf("حليب خالي الدسم", "شوت إضافي", "مثلج", "بدون ثلج")
   val pastryOptions = listOf("عادي", "ساخن", "صوص إضافي")
 
   const val DEFAULT_SUGAR = "سكر وسط"
@@ -79,7 +78,6 @@ object DrinkCustomizationLogic {
   fun buildDrinkSummary(
     size: String,
     sugar: String,
-    extras: Set<String>,
     customNote: String = "",
   ): String {
     val parts = buildList {
@@ -90,9 +88,6 @@ object DrinkCustomizationLogic {
       val cleanSugar = sugar.trim()
       if (cleanSugar.isNotEmpty()) {
         add(cleanSugar)
-      }
-      drinkExtras.forEach { extra ->
-        if (extra in extras) add(extra)
       }
       val cleanNote = customNote.trim().replace(Regex("\\s+"), " ")
       if (cleanNote.isNotEmpty()) {
@@ -136,7 +131,6 @@ object DrinkCustomizationLogic {
   data class ParsedCustomization(
     val size: String = DEFAULT_SIZE,
     val sugar: String = DEFAULT_SUGAR,
-    val extras: Set<String> = emptySet(),
     val pastryOption: String = DEFAULT_PASTRY_OPTION,
     val customNote: String = "",
   )
@@ -170,20 +164,17 @@ object DrinkCustomizationLogic {
 
     var size = DEFAULT_SIZE
     var sugar = DEFAULT_SUGAR
-    val extras = linkedSetOf<String>()
     val noteTokens = mutableListOf<String>()
     tokens.forEach { token ->
       when {
         token in drinkSizes -> size = token
         token in drinkSugarLevels -> sugar = token
-        token in drinkExtras -> extras.add(token)
         else -> noteTokens.add(token)
       }
     }
     return ParsedCustomization(
       size = size,
       sugar = sugar,
-      extras = extras,
       customNote = noteTokens.joinToString("، ").take(50),
     )
   }

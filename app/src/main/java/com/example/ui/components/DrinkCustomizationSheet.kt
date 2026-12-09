@@ -22,7 +22,6 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.ShoppingBag
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -66,7 +65,7 @@ fun DrinkCustomizationSheet(
   statusNoticeVisible: Boolean = true,
   initialQuantity: Int = 1,
   initialSummary: String = "",
-  confirmActionLabel: String = "أضف للسلة",
+  confirmActionLabel: String = "تأكيد الطلب",
   onConfirmAdd: (quantity: Int, customizationSummary: String) -> Unit,
   onDismiss: () -> Unit,
 ) {
@@ -82,7 +81,6 @@ fun DrinkCustomizationSheet(
 
   var selectedSize by remember(item.id, initialSummary) { mutableStateOf(parsedInitial.size) }
   var selectedSugar by remember(item.id, initialSummary) { mutableStateOf(parsedInitial.sugar) }
-  var selectedExtras by remember(item.id, initialSummary) { mutableStateOf(parsedInitial.extras) }
   var selectedPastryOption by remember(item.id, initialSummary) {
     mutableStateOf(parsedInitial.pastryOption)
   }
@@ -90,12 +88,11 @@ fun DrinkCustomizationSheet(
   var quantity by remember(item.id, initialQuantity) { mutableIntStateOf(initialQuantity.coerceIn(1, 20)) }
 
   val summaryText =
-    remember(mode, selectedSize, selectedSugar, selectedExtras, selectedPastryOption, customNote) {
+    remember(mode, selectedSize, selectedSugar, selectedPastryOption, customNote) {
       if (mode == CustomizationMode.DRINK) {
         DrinkCustomizationLogic.buildDrinkSummary(
           size = selectedSize,
           sugar = selectedSugar,
-          extras = selectedExtras,
           customNote = customNote,
         )
       } else {
@@ -131,23 +128,22 @@ fun DrinkCustomizationSheet(
         CafeImage(
           imageKey = item.imageUrl,
           contentDescription = item.name,
-          modifier = Modifier.size(72.dp).clip(RoundedCornerShape(16.dp)),
+          modifier = Modifier.size(84.dp).clip(RoundedCornerShape(16.dp)),
         )
         Spacer(Modifier.width(14.dp))
-        Column(modifier = Modifier.weight(1f)) {
-          Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-              imageVector = Icons.Filled.Tune,
-              contentDescription = null,
-              tint = MaterialTheme.colorScheme.primary,
-              modifier = Modifier.size(16.dp),
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-              text = "تخصيص الصنف",
-              style = MaterialTheme.typography.labelLarge,
-              color = MaterialTheme.colorScheme.primary,
-            )
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+          if (item.category.isNotBlank()) {
+            Surface(
+              shape = RoundedCornerShape(999.dp),
+              color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+            ) {
+              Text(
+                text = item.category,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+              )
+            }
           }
           Text(
             text = item.name,
@@ -237,42 +233,6 @@ fun DrinkCustomizationSheet(
             }
           }
         }
-
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          Text(
-            text = "إضافات سريعة",
-            style = MaterialTheme.typography.titleMedium,
-          )
-          FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-          ) {
-            DrinkCustomizationLogic.drinkExtras.forEach { extra ->
-              val isSelected = extra in selectedExtras
-              FilterChip(
-                selected = isSelected,
-                onClick = {
-                  val next = selectedExtras.toMutableSet()
-                  if (isSelected) {
-                    next.remove(extra)
-                  } else {
-                    if (extra == "مثلج") next.remove("بدون ثلج")
-                    if (extra == "بدون ثلج") next.remove("مثلج")
-                    next.add(extra)
-                  }
-                  selectedExtras = next
-                },
-                label = { Text(extra) },
-                leadingIcon =
-                  if (isSelected) {
-                    { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                  } else null,
-                colors = chipColors,
-                modifier = Modifier.testTag("customize_extra_$extra"),
-              )
-            }
-          }
-        }
       } else {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
           Text(
@@ -304,8 +264,8 @@ fun DrinkCustomizationSheet(
       OutlinedTextField(
         value = customNote,
         onValueChange = { if (it.length <= 50) customNote = it },
-        label = { Text("ملاحظات أو تخصيص إضافي (اختياري)") },
-        placeholder = { Text("مثال: حليب قليل، بدون كراميل، كوب إضافي...") },
+        label = { Text("ملاحظات إضافية (اختياري)") },
+        placeholder = { Text("مثال: كوب إضافي، حرارة أخف...") },
         leadingIcon = { Icon(Icons.Filled.EditNote, contentDescription = null) },
         singleLine = true,
         supportingText = {
@@ -362,12 +322,13 @@ fun DrinkCustomizationSheet(
           }
         }
 
+        val canConfirm = cafeOpen && item.available
         Button(
           onClick = {
             onConfirmAdd(quantity, summaryText)
             onDismiss()
           },
-          enabled = cafeOpen,
+          enabled = canConfirm,
           shape = RoundedCornerShape(16.dp),
           modifier =
             Modifier.fillMaxWidth()
@@ -380,6 +341,7 @@ fun DrinkCustomizationSheet(
           Text(
             text =
               when {
+                !item.available -> "غير متوفر حالياً"
                 cafeOpen -> "$confirmActionLabel • ${CafeFormatters.formatPrice(effectiveUnitPrice * quantity, currencyLabel)}"
                 statusNoticeVisible -> "المقهى مغلق حالياً"
                 else -> "استقبال الطلبات متوقف حالياً"

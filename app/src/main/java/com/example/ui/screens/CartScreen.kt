@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,27 +19,28 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Apartment
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Storefront
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -67,13 +67,15 @@ import com.example.R
 import com.example.data.CafeConfig
 import com.example.data.CafeFormatters
 import com.example.data.CartEntry
+import com.example.data.CustomizationMode
+import com.example.data.DrinkCustomizationLogic
 import com.example.data.LoyaltyCoupon
+import com.example.data.MenuCategory
 import com.example.data.PopularDrinkLogic
 import com.example.data.UserProfile
 import com.example.ui.CartViewModel
 import com.example.ui.components.CafeClosedStatusBanner
 import com.example.ui.components.CafeImage
-import com.example.ui.components.DrinkCustomizationSheet
 
 @Composable
 fun CartBottomBar(
@@ -205,13 +207,6 @@ fun CartOrderContent(
   }
   var redeemLoyalty by remember { mutableStateOf(false) }
   var redeemWheelFree by remember { mutableStateOf(false) }
-  var customizingEntryKey by remember { mutableStateOf<String?>(null) }
-  val activeCustomizingEntry =
-    remember(cartEntries, customizingEntryKey) {
-      customizingEntryKey?.let { targetKey ->
-        cartEntries.firstOrNull { it.entryKey() == targetKey }
-      }
-    }
 
   val effectiveDiscountPercent = CafeFormatters.effectiveDiscountPercent(userProfile)
   val effectiveReferralPercent = CafeFormatters.effectiveReferralDiscountPercent(userProfile)
@@ -315,9 +310,12 @@ fun CartOrderContent(
       val isPopular = PopularDrinkLogic.isPopularItem(entry.menuItem, popularItemIds)
       CartLineItemRow(
         entry = entry,
+        menuCategories = cafeConfig.menuCategories,
         currencyLabel = cafeConfig.currencyLabel,
         isPopular = isPopular,
-        onCustomize = { customizingEntryKey = key },
+        onUpdateCustomization = { updatedSummary ->
+          onCustomizeEntry(key, entry.quantity, updatedSummary)
+        },
         onDecrease = { onUpdateQuantity(key, -1) },
         onIncrease = { onUpdateQuantity(key, 1) },
         onRemove = { onRemoveItem(key) },
@@ -469,7 +467,7 @@ fun CartOrderContent(
               style = MaterialTheme.typography.bodyLarge,
             )
             Text(
-              text = "مخصص حصراً للمنتجات الأكثر طلباً أو المميزة 🌟",
+              text = "مخصص حصراً لقائمتك الأكثر طلباً لديك 🌟",
               style = MaterialTheme.typography.labelSmall,
               color = MaterialTheme.colorScheme.primary,
             )
@@ -490,7 +488,7 @@ fun CartOrderContent(
             modifier = Modifier.fillMaxWidth().testTag("loyalty_popular_only_warning"),
           ) {
             Text(
-              text = "السلة لا تحتوي حالياً على صنف من «الأكثر طلباً». أضف أحد الأصناف الأكثر طلباً أو المميزة للاستفادة من المشروب المجاني.",
+              text = "السلة لا تحتوي حالياً على صنف من قائمتك «الأكثر طلباً». أضف أحد الأصناف الأكثر طلباً لديك للاستفادة من المشروب المجاني.",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onErrorContainer,
               modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -700,36 +698,38 @@ fun CartOrderContent(
     }
     Spacer(Modifier.height(bottomSpacing))
   }
-
-  if (activeCustomizingEntry != null) {
-    DrinkCustomizationSheet(
-      item = activeCustomizingEntry.menuItem,
-      menuCategories = cafeConfig.menuCategories,
-      currencyLabel = cafeConfig.currencyLabel,
-      cafeOpen = cafeConfig.open,
-      statusNoticeVisible = cafeConfig.statusNoticeVisible,
-      initialQuantity = activeCustomizingEntry.quantity,
-      initialSummary = activeCustomizingEntry.customizationSummary,
-      confirmActionLabel = "حفظ التخصيص",
-      onConfirmAdd = { qty, summary ->
-        onCustomizeEntry(activeCustomizingEntry.entryKey(), qty, summary)
-      },
-      onDismiss = { customizingEntryKey = null },
-    )
-  }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CartLineItemRow(
   entry: CartEntry,
+  menuCategories: List<MenuCategory> = emptyList(),
   currencyLabel: String,
   isPopular: Boolean = false,
-  onCustomize: () -> Unit,
+  onUpdateCustomization: (String) -> Unit,
   onDecrease: () -> Unit,
   onIncrease: () -> Unit,
   onRemove: () -> Unit,
 ) {
+  val mode =
+    remember(entry.menuItem.category, menuCategories) {
+      DrinkCustomizationLogic.modeForCategory(entry.menuItem.category, menuCategories)
+    }
+  val parsed =
+    remember(entry.customizationSummary, mode) {
+      DrinkCustomizationLogic.parseSummary(entry.customizationSummary, mode)
+    }
+  val isDouble = parsed.size == DrinkCustomizationLogic.DOUBLE_SIZE
+  val chipColors =
+    FilterChipDefaults.filterChipColors(
+      selectedContainerColor = MaterialTheme.colorScheme.primary,
+      selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+      selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary,
+      containerColor = MaterialTheme.colorScheme.surfaceVariant,
+      labelColor = MaterialTheme.colorScheme.onSurface,
+    )
+
   Card(
     shape = RoundedCornerShape(16.dp),
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -774,20 +774,20 @@ private fun CartLineItemRow(
                   modifier = Modifier.size(11.dp),
                 )
                 Text(
-                  text = "الأكثر طلباً (مشمول بالمجاني)",
+                  text = "من قائمتك الأكثر طلباً (مشمول بالمجاني)",
                   style = MaterialTheme.typography.labelSmall,
                   color = MaterialTheme.colorScheme.onPrimaryContainer,
                 )
               }
             }
           }
-          if (entry.customizationSummary.isNotBlank()) {
+          if (parsed.customNote.isNotBlank()) {
             Surface(
               color = MaterialTheme.colorScheme.secondaryContainer,
               shape = RoundedCornerShape(8.dp),
             ) {
               Text(
-                text = entry.customizationSummary,
+                text = parsed.customNote,
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
                 color = MaterialTheme.colorScheme.onSecondaryContainer,
                 maxLines = 2,
@@ -797,9 +797,14 @@ private fun CartLineItemRow(
             }
           }
           Text(
-            text = "${CafeFormatters.formatPrice(entry.unitPrice(), currencyLabel)} للواحد",
+            text =
+              if (isDouble) {
+                "${CafeFormatters.formatPrice(entry.unitPrice(), currencyLabel)} للواحد (سعر دبل ×2)"
+              } else {
+                "${CafeFormatters.formatPrice(entry.unitPrice(), currencyLabel)} للواحد"
+              },
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (isDouble) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
         IconButton(
@@ -814,63 +819,153 @@ private fun CartLineItemRow(
         }
       }
 
-      FlowRow(
+      if (mode == CustomizationMode.DRINK) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+          Text(
+            text = "الحجم (يضاعف السعر عند اختيار دبل)",
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            DrinkCustomizationLogic.drinkSizes.forEach { size ->
+              val selected = parsed.size == size
+              val sizeLabel =
+                if (size == DrinkCustomizationLogic.DOUBLE_SIZE) {
+                  "$size (×2)"
+                } else {
+                  size
+                }
+              FilterChip(
+                selected = selected,
+                onClick = {
+                  if (!selected) {
+                    onUpdateCustomization(
+                      DrinkCustomizationLogic.buildDrinkSummary(
+                        size = size,
+                        sugar = parsed.sugar,
+                        customNote = parsed.customNote,
+                      )
+                    )
+                  }
+                },
+                label = { Text(sizeLabel) },
+                leadingIcon =
+                  if (selected) {
+                    { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(15.dp)) }
+                  } else null,
+                colors = chipColors,
+                modifier = Modifier.testTag("cart_size_${entry.menuItem.id}_$size"),
+              )
+            }
+          }
+
+          Text(
+            text = "مستوى السكر",
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            DrinkCustomizationLogic.drinkSugarLevels.forEach { sugar ->
+              val selected = parsed.sugar == sugar
+              FilterChip(
+                selected = selected,
+                onClick = {
+                  if (!selected) {
+                    onUpdateCustomization(
+                      DrinkCustomizationLogic.buildDrinkSummary(
+                        size = parsed.size,
+                        sugar = sugar,
+                        customNote = parsed.customNote,
+                      )
+                    )
+                  }
+                },
+                label = { Text(sugar) },
+                leadingIcon =
+                  if (selected) {
+                    { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(15.dp)) }
+                  } else null,
+                colors = chipColors,
+                modifier = Modifier.testTag("cart_sugar_${entry.menuItem.id}_$sugar"),
+              )
+            }
+          }
+        }
+      } else {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+          Text(
+            text = "طريقة التقديم",
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            DrinkCustomizationLogic.pastryOptions.forEach { option ->
+              val selected = parsed.pastryOption == option
+              FilterChip(
+                selected = selected,
+                onClick = {
+                  if (!selected) {
+                    onUpdateCustomization(
+                      DrinkCustomizationLogic.buildPastrySummary(
+                        servingOption = option,
+                        customNote = parsed.customNote,
+                      )
+                    )
+                  }
+                },
+                label = { Text(option) },
+                leadingIcon =
+                  if (selected) {
+                    { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(15.dp)) }
+                  } else null,
+                colors = chipColors,
+                modifier = Modifier.testTag("cart_pastry_${entry.menuItem.id}_$option"),
+              )
+            }
+          }
+        }
+      }
+
+      Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
       ) {
         Text(
           text = CafeFormatters.formatPrice(entry.lineTotal(), currencyLabel),
           style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
           color = MaterialTheme.colorScheme.primary,
-          modifier = Modifier.align(Alignment.CenterVertically),
         )
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        Surface(
+          color = MaterialTheme.colorScheme.surfaceVariant,
+          shape = RoundedCornerShape(12.dp),
         ) {
-          OutlinedButton(
-            onClick = onCustomize,
-            shape = RoundedCornerShape(12.dp),
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-            modifier =
-              Modifier.minimumInteractiveComponentSize()
-                .testTag("customize_cart_item_${entry.menuItem.id}"),
-          ) {
-            Icon(
-              imageVector = Icons.Filled.Tune,
-              contentDescription = "تخصيص ${entry.menuItem.name}",
-              modifier = Modifier.size(16.dp),
-            )
-            Spacer(Modifier.width(4.dp))
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(
+              onClick = onDecrease,
+              modifier = Modifier.minimumInteractiveComponentSize(),
+            ) {
+              Icon(Icons.Filled.Remove, contentDescription = "إنقاص ${entry.menuItem.name}")
+            }
             Text(
-              text = if (entry.customizationSummary.isNotBlank()) "تعديل التخصيص" else "تخصيص",
-              style = MaterialTheme.typography.labelLarge,
-              maxLines = 1,
+              text = "${entry.quantity}",
+              style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+              modifier = Modifier.padding(horizontal = 6.dp),
             )
-          }
-          Surface(
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            shape = RoundedCornerShape(12.dp),
-          ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-              IconButton(
-                onClick = onDecrease,
-                modifier = Modifier.minimumInteractiveComponentSize(),
-              ) {
-                Icon(Icons.Filled.Remove, contentDescription = "إنقاص ${entry.menuItem.name}")
-              }
-              Text(
-                text = "${entry.quantity}",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                modifier = Modifier.padding(horizontal = 6.dp),
-              )
-              IconButton(
-                onClick = onIncrease,
-                modifier = Modifier.minimumInteractiveComponentSize(),
-              ) {
-                Icon(Icons.Filled.Add, contentDescription = "زيادة ${entry.menuItem.name}")
-              }
+            IconButton(
+              onClick = onIncrease,
+              modifier = Modifier.minimumInteractiveComponentSize(),
+            ) {
+              Icon(Icons.Filled.Add, contentDescription = "زيادة ${entry.menuItem.name}")
             }
           }
         }

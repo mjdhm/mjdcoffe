@@ -89,9 +89,9 @@ class MenuUxFeaturesTest {
       DrinkCustomizationLogic.buildDrinkSummary(
         size = "دبل",
         sugar = "سكر خفيف",
-        extras = setOf("مثلج", "شوت إضافي"),
       )
-    assertEquals("دبل، سكر خفيف، شوت إضافي، مثلج", drinkSummary)
+    assertEquals("دبل، سكر خفيف", drinkSummary)
+    assertEquals(listOf("بدون سكر", "سكر خفيف", "سكر وسط", "سكر زيادة"), DrinkCustomizationLogic.drinkSugarLevels)
 
     val pastrySummary = DrinkCustomizationLogic.buildPastrySummary("ساخن")
     assertEquals("ساخن", pastrySummary)
@@ -197,19 +197,16 @@ class MenuUxFeaturesTest {
       DrinkCustomizationLogic.buildDrinkSummary(
         size = "دبل",
         sugar = "سكر خفيف",
-        extras = setOf("مثلج", "شوت إضافي"),
-        customNote = "بدون كراميل",
+        customNote = "كوب إضافي",
       )
     val parsedDrink = DrinkCustomizationLogic.parseSummary(rawDrink, CustomizationMode.DRINK)
     assertEquals("دبل", parsedDrink.size)
     assertEquals("سكر خفيف", parsedDrink.sugar)
-    assertEquals(setOf("شوت إضافي", "مثلج"), parsedDrink.extras)
-    assertEquals("بدون كراميل", parsedDrink.customNote)
+    assertEquals("كوب إضافي", parsedDrink.customNote)
 
     val parsedEmpty = DrinkCustomizationLogic.parseSummary("", CustomizationMode.DRINK)
     assertEquals(DrinkCustomizationLogic.DEFAULT_SIZE, parsedEmpty.size)
     assertEquals(DrinkCustomizationLogic.DEFAULT_SUGAR, parsedEmpty.sugar)
-    assertTrue(parsedEmpty.extras.isEmpty())
     assertEquals("", parsedEmpty.customNote)
 
     val rawPastry = DrinkCustomizationLogic.buildPastrySummary("ساخن", customNote = "بدون سمسم")

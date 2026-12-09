@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -46,6 +50,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -788,12 +793,23 @@ private fun ProfileReferralCodeCard(
   onRedeemReferralCode: (String, () -> Unit) -> Unit,
 ) {
   val clipboardManager = LocalClipboardManager.current
+  val context = LocalContext.current
   val myCode =
     remember(profile.userId, profile.referralCode) {
       profile.referralCode.ifBlank { ReferralLogic.generateCodeForUid(profile.userId) }
     }
   var friendCodeInput by remember { mutableStateOf("") }
   var copiedFeedback by remember { mutableStateOf(false) }
+  val rewardDesc =
+    if (cafeConfig.referralEnabled) {
+      if (ReferralRewardType.fromRaw(cafeConfig.referralRewardType) == ReferralRewardType.FREE_DRINK) {
+        "مشروباً مجانياً"
+      } else {
+        "حسم ${cafeConfig.referralDiscountPercent}%"
+      }
+    } else {
+      ""
+    }
 
   Card(
     shape = RoundedCornerShape(22.dp),
@@ -820,12 +836,6 @@ private fun ProfileReferralCodeCard(
       }
 
       if (cafeConfig.referralEnabled) {
-        val rewardDesc =
-          if (ReferralRewardType.fromRaw(cafeConfig.referralRewardType) == ReferralRewardType.FREE_DRINK) {
-            "مشروباً مجانياً"
-          } else {
-            "حسم ${cafeConfig.referralDiscountPercent}%"
-          }
         Text(
           text = "شارك كودك مع أصدقائك؛ تحصل على $rewardDesc عند دعوتهم.",
           style = MaterialTheme.typography.bodySmall,
@@ -850,12 +860,11 @@ private fun ProfileReferralCodeCard(
         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
         modifier = Modifier.fillMaxWidth(),
       ) {
-        Row(
-          modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
+        Column(
+          modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-          Column(modifier = Modifier.weight(1f)) {
+          Column(modifier = Modifier.fillMaxWidth()) {
             Text(
               text = "كودك الخاص",
               style = MaterialTheme.typography.labelMedium,
@@ -868,23 +877,53 @@ private fun ProfileReferralCodeCard(
               modifier = Modifier.testTag("profile_my_referral_code_text"),
             )
           }
-          OutlinedButton(
-            onClick = {
-              if (myCode.isNotBlank()) {
-                clipboardManager.setText(AnnotatedString(myCode))
-                copiedFeedback = true
-              }
-            },
-            enabled = myCode.isNotBlank(),
-            modifier = Modifier.minimumInteractiveComponentSize().testTag("profile_copy_referral_button"),
+          FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            Icon(
-              imageVector = if (copiedFeedback) Icons.Filled.CheckCircle else Icons.Filled.ContentCopy,
-              contentDescription = "نسخ كود الدعوة",
-              modifier = Modifier.size(16.dp),
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(if (copiedFeedback) "تم النسخ" else "نسخ")
+            OutlinedButton(
+              onClick = {
+                if (myCode.isNotBlank()) {
+                  clipboardManager.setText(AnnotatedString(myCode))
+                  copiedFeedback = true
+                }
+              },
+              enabled = myCode.isNotBlank(),
+              modifier = Modifier.minimumInteractiveComponentSize().testTag("profile_copy_referral_button"),
+            ) {
+              Icon(
+                imageVector = if (copiedFeedback) Icons.Filled.CheckCircle else Icons.Filled.ContentCopy,
+                contentDescription = "نسخ كود الدعوة",
+                modifier = Modifier.size(16.dp),
+              )
+              Spacer(Modifier.width(6.dp))
+              Text(if (copiedFeedback) "تم النسخ" else "نسخ")
+            }
+            Button(
+              onClick = {
+                if (myCode.isNotBlank()) {
+                  shareReferralCodeViaWhatsApp(
+                    context = context,
+                    referralCode = myCode,
+                    cafeName = cafeConfig.cafeName,
+                    rewardDesc = rewardDesc,
+                  )
+                }
+              },
+              enabled = myCode.isNotBlank(),
+              modifier =
+                Modifier.minimumInteractiveComponentSize()
+                  .testTag("profile_share_whatsapp_referral_button"),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.Share,
+                contentDescription = "مشاركة كود الدعوة عبر واتساب",
+                modifier = Modifier.size(16.dp),
+              )
+              Spacer(Modifier.width(6.dp))
+              Text("مشاركة عبر واتساب")
+            }
           }
         }
       }
@@ -959,6 +998,67 @@ private fun ProfileReferralCodeCard(
       }
     }
   }
+}
+
+private fun shareReferralCodeViaWhatsApp(
+  context: Context,
+  referralCode: String,
+  cafeName: String,
+  rewardDesc: String,
+) {
+  val cleanCafeName = cafeName.ifBlank { "majd caffe" }
+  val shareMessage =
+    buildString {
+      append("جرّب $cleanCafeName واطلب مشروباتك المفضلة بسهولة!\n")
+      append("استخدم كود الدعوة الخاص بي عند التسجيل أو قبل طلبك الأول: $referralCode")
+      if (rewardDesc.isNotBlank()) {
+        append("\n(واحصل على $rewardDesc عند طلبك الأول)")
+      }
+    }
+  val whatsappIntent =
+    Intent(Intent.ACTION_SEND).apply {
+      type = "text/plain"
+      putExtra(Intent.EXTRA_TEXT, shareMessage)
+      setPackage("com.whatsapp")
+    }
+  try {
+    context.startActivity(whatsappIntent)
+    return
+  } catch (_: ActivityNotFoundException) {
+    // Fallback to WhatsApp Business
+  }
+  val businessIntent =
+    Intent(Intent.ACTION_SEND).apply {
+      type = "text/plain"
+      putExtra(Intent.EXTRA_TEXT, shareMessage)
+      setPackage("com.whatsapp.w4b")
+    }
+  try {
+    context.startActivity(businessIntent)
+    return
+  } catch (_: ActivityNotFoundException) {
+    // Fallback to WhatsApp deep link
+  }
+  val waMeIntent =
+    Intent(
+      Intent.ACTION_VIEW,
+      Uri.parse("https://wa.me/?text=${Uri.encode(shareMessage)}"),
+    )
+  try {
+    context.startActivity(waMeIntent)
+    return
+  } catch (_: ActivityNotFoundException) {
+    // Final fallback to system share chooser
+  }
+  val chooser =
+    Intent.createChooser(
+      Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_TEXT, shareMessage)
+      },
+      "مشاركة كود الدعوة عبر واتساب",
+    )
+  runCatching { context.startActivity(chooser) }
 }
 
 @OptIn(ExperimentalLayoutApi::class)

@@ -260,9 +260,9 @@ private fun LoyaltyGoalProgressCard(
           Text(
             text =
               if (metrics.remainingOrders == 0) {
-                "اكتمل الهدف! مشروبك المجاني جاهز للاستخدام (حصراً من المنتجات الأكثر طلباً)."
+                "اكتمل الهدف! مشروبك المجاني جاهز للاستخدام (حصراً من قائمتك الأكثر طلباً لديك)."
               } else {
-                "${metrics.stamps} من ${metrics.target} طلبات • متبقي ${metrics.remainingOrders} لربح مشروب مجاني من المنتجات الأكثر طلباً"
+                "${metrics.stamps} من ${metrics.target} طلبات • متبقي ${metrics.remainingOrders} لربح مشروب مجاني حصراً من قائمتك الأكثر طلباً"
               },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.88f),

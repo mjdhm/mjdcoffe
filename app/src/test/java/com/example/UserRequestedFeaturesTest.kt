@@ -469,7 +469,6 @@ class UserRequestedFeaturesTest {
       DrinkCustomizationLogic.buildDrinkSummary(
         size = "دبل",
         sugar = "سكر خفيف",
-        extras = setOf("شوت إضافي"),
         customNote = "مع رشة قرفة إضافية",
       )
     assertTrue(drinkSummary.contains("دبل"))
@@ -515,9 +514,11 @@ class UserRequestedFeaturesTest {
       )
 
     val resolvedPopularIds = PopularDrinkLogic.resolvePopularItemIds(items, pastOrders, limit = 2)
-    assertTrue(PopularDrinkLogic.isPopularItem(popularFeatured, resolvedPopularIds))
+    // Exclusively from this customer's own completed/non-cancelled orders (not admin featured)
+    assertFalse(PopularDrinkLogic.isPopularItem(popularFeatured, resolvedPopularIds))
     assertTrue(PopularDrinkLogic.isPopularItem(popularOrdered, resolvedPopularIds))
     assertFalse(PopularDrinkLogic.isPopularItem(regularDrink, resolvedPopularIds))
+    assertTrue(PopularDrinkLogic.resolvePopularItemIds(items, emptyList(), limit = 2).isEmpty())
 
     val coupon = LoyaltyCoupon(userId = "u1", freeDrinksAvailable = 1L)
     val profile = UserProfile(userId = "u1", fullName = "كريم", freeDrinkCredits = 1L)
