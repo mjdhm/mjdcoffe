@@ -65,7 +65,7 @@ fun DrinkCustomizationSheet(
   statusNoticeVisible: Boolean = true,
   initialQuantity: Int = 1,
   initialSummary: String = "",
-  confirmActionLabel: String = "تأكيد الطلب",
+  confirmActionLabel: String = "إضافة للسلة",
   onConfirmAdd: (quantity: Int, customizationSummary: String) -> Unit,
   onDismiss: () -> Unit,
 ) {

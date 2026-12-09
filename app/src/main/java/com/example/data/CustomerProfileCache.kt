@@ -306,12 +306,15 @@ class CustomerProfileCache(context: Context) {
     userId: String,
     referralCodeUsed: String,
     referrerUserId: String,
+    grantedReferralDiscountPercent: Long = 0L,
   ): CachedCustomerRegistration? {
     val existing = getForUid(userId.trim()) ?: return null
     val updated =
       existing.copy(
         referredByCode = referralCodeUsed.trim(),
         referredByUserId = referrerUserId.trim(),
+        referralDiscountPercent =
+          maxOf(existing.referralDiscountPercent, grantedReferralDiscountPercent.coerceIn(0L, 100L)),
       )
     val json = updated.toJsonString()
     prefs.edit()

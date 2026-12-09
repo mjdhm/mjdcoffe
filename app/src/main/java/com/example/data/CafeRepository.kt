@@ -6,10 +6,12 @@ import com.example.ui.theme.isValidHexColor
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -29,6 +31,13 @@ class SpinCooldownActiveException(
   message: String,
 ) : IllegalStateException(message)
 
+data class ReferralRedeemOutcome(
+  val message: String,
+  val normalizedCode: String,
+  val referrerUserId: String,
+  val grantedDiscountPercent: Long,
+)
+
 class CafeRepository(
   private val db: FirebaseFirestore,
   private val auth: FirebaseAuth = Firebase.auth,
@@ -44,6 +53,15 @@ class CafeRepository(
   private fun requireUserId(): String =
     auth.currentUser?.uid
       ?: throw IllegalStateException("يرجى التحقق من الحساب قبل الوصول إلى البيانات.")
+
+  private suspend fun getServerFirst(docRef: DocumentReference): DocumentSnapshot =
+    try {
+      docRef.get(Source.SERVER).await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      docRef.get().await()
+    }
 
   private fun <T> Flow<T>.handleSnapshotErrors(uid: String, operation: OperationType, path: String): Flow<T> =
     catch { error ->
@@ -466,7 +484,7 @@ class CafeRepository(
       if (resolvedReferralCode.isNotBlank()) {
         val codeRef = db.collection("ReferralCodes").document(resolvedReferralCode)
         path = codeRef.path
-        val codeSnap = runCatching { codeRef.get().await() }.getOrNull()
+        val codeSnap = runCatching { getServerFirst(codeRef) }.getOrNull()
         if (codeSnap == null || !codeSnap.exists()) {
           runCatching {
             codeRef.set(
@@ -610,7 +628,7 @@ class CafeRepository(
     }
   }
 
-  suspend fun redeemReferralCode(rawCode: String): Result<String> {
+  suspend fun redeemReferralCode(rawCode: String): Result<ReferralRedeemOutcome> {
     var path = "ReferralCodes"
     return try {
       val uid = requireUserId()
@@ -621,7 +639,7 @@ class CafeRepository(
 
       val configRef = db.collection("CafeConfig").document("main")
       path = configRef.path
-      val configSnap = configRef.get().await()
+      val configSnap = getServerFirst(configRef)
       val configObj =
         if (configSnap.exists()) {
           configSnap.toObject(CafeConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -635,14 +653,14 @@ class CafeRepository(
 
       val claimRef = db.collection("ReferralClaims").document(uid)
       path = claimRef.path
-      val claimSnap = claimRef.get().await()
+      val claimSnap = getServerFirst(claimRef)
       if (claimSnap.exists()) {
         return Result.failure(IllegalStateException("تم تفعيل كود دعوة مسبقاً لهذا الحساب."))
       }
 
       val userRef = db.collection("Users").document(uid)
       path = userRef.path
-      val userSnap = userRef.get().await()
+      val userSnap = getServerFirst(userRef)
       if (!userSnap.exists()) {
         return Result.failure(IllegalStateException("يرجى إكمال ملفك الشخصي أولاً."))
       }
@@ -652,7 +670,7 @@ class CafeRepository(
 
       val codeRef = db.collection("ReferralCodes").document(code)
       path = codeRef.path
-      val codeSnap = codeRef.get().await()
+      val codeSnap = getServerFirst(codeRef)
       if (!codeSnap.exists()) {
         return Result.failure(IllegalArgumentException("كود الدعوة غير موجود، تأكد من كتابته بشكل صحيح."))
       }
@@ -664,17 +682,30 @@ class CafeRepository(
         return Result.failure(IllegalArgumentException("لا يمكنك استخدام كود الدعوة الخاص بك."))
       }
 
-      // Link referral code to user profile. The reward activates when the user places their first order.
+      val inviteeDiscountPct = configObj.referralDiscountPercent.coerceIn(1L, 50L)
+      val existingInviteeReferralPct = (userSnap.getLong("referralDiscountPercent") ?: 0L).coerceIn(0L, 100L)
+      val finalInviteeReferralPct = maxOf(existingInviteeReferralPct, inviteeDiscountPct)
+
+      // Link referral code & grant invitee welcome referral discount immediately.
+      // Referrer's reward activates atomically when the invitee places their first order.
       path = userRef.path
       userRef.update(
         mapOf(
           "referredByCode" to code,
           "referredByUserId" to referrerUid,
+          "referralDiscountPercent" to finalInviteeReferralPct,
           "updatedAt" to FieldValue.serverTimestamp(),
         ),
       ).await()
 
-      Result.success("تم ربط كود الدعوة بنجاح! ستُفعّل المكافأة وتُضاف لرصيدك ولصديقك الداعي فور قيامك بطلبك الأول من المقهى.")
+      Result.success(
+        ReferralRedeemOutcome(
+          message = "تم تفعيل كود الدعوة! حصلت على حسم $inviteeDiscountPct% في السلة، وسيتفعّل رصيد مكافأة صديقك عند طلبك الأول.",
+          normalizedCode = code,
+          referrerUserId = referrerUid,
+          grantedDiscountPercent = finalInviteeReferralPct,
+        )
+      )
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
@@ -768,18 +799,16 @@ class CafeRepository(
       path = orderRef.path
       val userRef = db.collection("Users").document(uid)
       val freshUserSnap =
-        if ((appliedWheelPercent > 0L && userProfile.discountGrantedAt == null && userProfile.lastSpinAt == null) ||
-          userProfile.referredByUserId.isBlank()
-        ) {
-          runCatching { userRef.get().await() }.getOrNull()
+        if (appliedWheelPercent > 0L || userProfile.referredByUserId.isBlank()) {
+          runCatching { getServerFirst(userRef) }.getOrNull()
         } else {
           null
         }
       val resolvedWheelGrantedAt =
         if (appliedWheelPercent > 0L) {
           freshUserSnap?.getTimestamp("discountGrantedAt")
-            ?: userProfile.discountGrantedAt
             ?: freshUserSnap?.getTimestamp("lastSpinAt")
+            ?: userProfile.discountGrantedAt
             ?: userProfile.lastSpinAt
         } else {
           null
@@ -865,21 +894,30 @@ class CafeRepository(
       var resolvedReferrerUid =
         userProfile.referredByUserId.trim().ifBlank { freshUserSnap?.getString("referredByUserId").orEmpty().trim() }
       var resolvedReferredByCode =
-        userProfile.referredByCode.trim().ifBlank { freshUserSnap?.getString("referredByCode").orEmpty().trim() }
-      if (resolvedReferrerUid.isBlank() && freshUserSnap == null) {
-        val loadedUserSnap = runCatching { userRef.get().await() }.getOrNull()
-        resolvedReferrerUid = loadedUserSnap?.getString("referredByUserId").orEmpty().trim()
-        resolvedReferredByCode = loadedUserSnap?.getString("referredByCode").orEmpty().trim()
+        ReferralLogic.normalizeCode(
+          userProfile.referredByCode.ifBlank { freshUserSnap?.getString("referredByCode").orEmpty() }
+        )
+      if ((resolvedReferrerUid.isBlank() || resolvedReferredByCode.isBlank()) && freshUserSnap == null) {
+        val loadedUserSnap = runCatching { getServerFirst(userRef) }.getOrNull()
+        if (resolvedReferrerUid.isBlank()) {
+          resolvedReferrerUid = loadedUserSnap?.getString("referredByUserId").orEmpty().trim()
+        }
+        if (resolvedReferredByCode.isBlank()) {
+          resolvedReferredByCode = ReferralLogic.normalizeCode(loadedUserSnap?.getString("referredByCode").orEmpty())
+        }
       }
 
-      if (resolvedReferrerUid.isNotBlank() && resolvedReferrerUid != uid) {
+      if (resolvedReferrerUid.isNotBlank() &&
+        resolvedReferrerUid != uid &&
+        ReferralLogic.isValidCodeFormat(resolvedReferredByCode)
+      ) {
         try {
           val claimRef = db.collection("ReferralClaims").document(uid)
           path = claimRef.path
-          val claimSnap = claimRef.get().await()
+          val claimSnap = getServerFirst(claimRef)
           if (!claimSnap.exists()) {
             val configRef = db.collection("CafeConfig").document("main")
-            val configSnap = configRef.get().await()
+            val configSnap = getServerFirst(configRef)
             val configObj =
               if (configSnap.exists()) {
                 configSnap.toObject(CafeConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -956,22 +994,28 @@ class CafeRepository(
         }
       }
 
-      // Emit instant smart notification for the cafe owner (ADMIN)
-      val notifRef = db.collection("Notifications").document()
-      path = notifRef.path
-      val locationTag = "$cleanShopName • طابق $cleanFloor"
-      val noteSuffix = if (cleanNote.isNotBlank()) " — ملاحظة: $cleanNote" else ""
-      notifRef.set(
-        mapOf(
-          "recipientId" to "ADMIN",
-          "title" to "طلب جديد من $cleanName ($cleanShopName)".take(100),
-          "body" to "$summary — $locationTag$noteSuffix".take(400),
-          "type" to NotificationType.NEW_ORDER.name,
-          "orderId" to orderId,
-          "read" to false,
-          "createdAt" to FieldValue.serverTimestamp(),
-        )
-      ).await()
+      // Emit instant smart notification for the cafe owner (ADMIN) — non-fatal post-commit
+      try {
+        val notifRef = db.collection("Notifications").document()
+        path = notifRef.path
+        val locationTag = "$cleanShopName • طابق $cleanFloor"
+        val noteSuffix = if (cleanNote.isNotBlank()) " — ملاحظة: $cleanNote" else ""
+        notifRef.set(
+          mapOf(
+            "recipientId" to "ADMIN",
+            "title" to "طلب جديد من $cleanName ($cleanShopName)".take(100),
+            "body" to "$summary — $locationTag$noteSuffix".take(400),
+            "type" to NotificationType.NEW_ORDER.name,
+            "orderId" to orderId,
+            "read" to false,
+            "createdAt" to FieldValue.serverTimestamp(),
+          )
+        ).await()
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        android.util.Log.w("CafeRepository", "Admin new order notification failed for orderId=$orderId", e)
+      }
 
       Result.success(orderId)
     } catch (e: CancellationException) {
@@ -989,7 +1033,7 @@ class CafeRepository(
       require(orderId.isNotBlank()) { "Order ID required" }
       val ref = db.collection("Orders").document(orderId)
       path = ref.path
-      val snap = ref.get().await()
+      val snap = getServerFirst(ref)
       val existingOrder =
         if (snap.exists()) {
           snap.toObject(CafeOrder::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -1001,13 +1045,16 @@ class CafeRepository(
         return Result.failure(IllegalStateException("لا يمكنك إلغاء طلب مستخدم آخر."))
       }
       val previousStatus = OrderStatus.fromRaw(existingOrder.status)
+      if (previousStatus == OrderStatus.CANCELLED) {
+        return Result.success(null)
+      }
       if (previousStatus != OrderStatus.PENDING) {
         return Result.failure(IllegalStateException("لا يمكن إلغاء الطلب بعد بدء تحضيره."))
       }
 
       val userRef = db.collection("Users").document(uid)
       path = userRef.path
-      val userSnap = userRef.get().await()
+      val userSnap = getServerFirst(userRef)
       val currentUser =
         if (userSnap.exists()) {
           userSnap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -1030,7 +1077,7 @@ class CafeRepository(
       val existingCoupon =
         if (rewardRestore?.restoreLoyaltyFreeDrink == true) {
           path = couponRef.path
-          val couponSnap = couponRef.get().await()
+          val couponSnap = getServerFirst(couponRef)
           if (couponSnap.exists()) {
             couponSnap.toObject(LoyaltyCoupon::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
           } else {
@@ -1059,12 +1106,8 @@ class CafeRepository(
             "updatedAt" to FieldValue.serverTimestamp(),
           )
         if (rewardRestore.restoredWheelDiscountPercent > 0L) {
-          if (rewardRestore.activeDiscountPercent != currentUser.activeDiscountPercent) {
-            userUpdates["activeDiscountPercent"] = rewardRestore.activeDiscountPercent
-          }
-          if (rewardRestore.discountGrantedAt != null && rewardRestore.discountGrantedAt != currentUser.discountGrantedAt) {
-            userUpdates["discountGrantedAt"] = rewardRestore.discountGrantedAt
-          }
+          userUpdates["activeDiscountPercent"] = rewardRestore.activeDiscountPercent
+          rewardRestore.discountGrantedAt?.let { userUpdates["discountGrantedAt"] = it }
         }
         if (rewardRestore.restoredReferralDiscountPercent > 0L) {
           userUpdates["referralDiscountPercent"] = rewardRestore.referralDiscountPercent
@@ -1089,29 +1132,35 @@ class CafeRepository(
       path = ref.path
       batch.commit().await()
 
-      val notifRef = db.collection("Notifications").document()
-      path = notifRef.path
-      val customerName = existingOrder.customerName.ifBlank { "أحد الزبائن" }
-      val locationTag =
-        listOfNotNull(
-          existingOrder.shopName.takeIf { it.isNotBlank() },
-          existingOrder.floor.takeIf { it.isNotBlank() }?.let { "طابق $it" },
-        ).joinToString(" • ")
-      val summary = existingOrder.itemsSummary.ifBlank { "طلب معلق" }
-      val body =
-        if (locationTag.isNotBlank()) "تم إلغاء الطلب ($summary) — $locationTag"
-        else "تم إلغاء الطلب ($summary) من قِبل الزبون."
-      notifRef.set(
-        mapOf(
-          "recipientId" to "ADMIN",
-          "title" to "ألغى $customerName طلبه".take(100),
-          "body" to body.take(400),
-          "type" to NotificationType.ORDER_STATUS.name,
-          "orderId" to orderId,
-          "read" to false,
-          "createdAt" to FieldValue.serverTimestamp(),
-        )
-      ).await()
+      // Secondary notifications after cancel commit must never mask a successful order cancellation.
+      try {
+        val notifRef = db.collection("Notifications").document()
+        val customerName = existingOrder.customerName.trim().ifBlank { "أحد الزبائن" }
+        val locationTag =
+          listOfNotNull(
+            existingOrder.shopName.trim().takeIf { it.isNotBlank() },
+            existingOrder.floor.trim().takeIf { it.isNotBlank() }?.let { "طابق $it" },
+          ).joinToString(" • ")
+        val summary = existingOrder.itemsSummary.trim().ifBlank { "طلب معلق" }
+        val body =
+          if (locationTag.isNotBlank()) "تم إلغاء الطلب ($summary) — $locationTag"
+          else "تم إلغاء الطلب ($summary) من قِبل الزبون."
+        notifRef.set(
+          mapOf(
+            "recipientId" to "ADMIN",
+            "title" to "ألغى $customerName طلبه".take(100),
+            "body" to body.take(400),
+            "type" to NotificationType.ORDER_STATUS.name,
+            "orderId" to orderId,
+            "read" to false,
+            "createdAt" to FieldValue.serverTimestamp(),
+          )
+        ).await()
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        android.util.Log.w("CafeRepository", "Admin cancel notification failed for orderId=$orderId", e)
+      }
 
       if (rewardRestore?.didRestoreAny == true) {
         val restoredParts = buildList {
@@ -1126,19 +1175,24 @@ class CafeRepository(
           }
         }
         if (restoredParts.isNotEmpty()) {
-          val restoreNotifRef = db.collection("Notifications").document()
-          path = restoreNotifRef.path
-          restoreNotifRef.set(
-            mapOf(
-              "recipientId" to uid,
-              "title" to "تمت إعادة مكافأتك بعد إلغاء الطلب".take(100),
-              "body" to "تم إلغاء طلبك وإعادة ${restoredParts.joinToString(" و ")} إلى حسابك للاستخدام مرة أخرى.".take(400),
-              "type" to NotificationType.LOYALTY_REWARD.name,
-              "orderId" to orderId,
-              "read" to false,
-              "createdAt" to FieldValue.serverTimestamp(),
-            )
-          ).await()
+          try {
+            val restoreNotifRef = db.collection("Notifications").document()
+            restoreNotifRef.set(
+              mapOf(
+                "recipientId" to uid,
+                "title" to "تمت إعادة مكافأتك بعد إلغاء الطلب".take(100),
+                "body" to "تم إلغاء طلبك وإعادة ${restoredParts.joinToString(" و ")} إلى حسابك للاستخدام مرة أخرى.".take(400),
+                "type" to NotificationType.LOYALTY_REWARD.name,
+                "orderId" to orderId,
+                "read" to false,
+                "createdAt" to FieldValue.serverTimestamp(),
+              )
+            ).await()
+          } catch (e: CancellationException) {
+            throw e
+          } catch (e: Exception) {
+            android.util.Log.w("CafeRepository", "Customer reward restore notification failed for orderId=$orderId", e)
+          }
         }
       }
 
@@ -1158,7 +1212,7 @@ class CafeRepository(
       check(uid == userProfile.userId)
       val userRef = db.collection("Users").document(uid)
       path = userRef.path
-      val snap = userRef.get().await()
+      val snap = getServerFirst(userRef)
       val serverProfile =
         if (snap.exists()) {
           snap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -1193,7 +1247,6 @@ class CafeRepository(
 
       if (prize.type == "DISCOUNT") {
         updatedDiscount = prize.value.coerceIn(1L, 50L)
-        updatedGrantedAt = com.google.firebase.Timestamp.now()
         updates["activeDiscountPercent"] = updatedDiscount
         updates["discountGrantedAt"] = FieldValue.serverTimestamp()
       } else {
@@ -1210,15 +1263,23 @@ class CafeRepository(
       }
 
       userRef.update(updates).await()
-      val claimedAt = com.google.firebase.Timestamp.now()
+      val committedSnap = runCatching { getServerFirst(userRef) }.getOrNull()
+      val committedSpinAt =
+        committedSnap?.getTimestamp("lastSpinAt") ?: com.google.firebase.Timestamp.now()
+      val committedGrantedAt =
+        if (prize.type == "DISCOUNT") {
+          committedSnap?.getTimestamp("discountGrantedAt") ?: committedSpinAt
+        } else {
+          committedSnap?.getTimestamp("discountGrantedAt") ?: updatedGrantedAt
+        }
       Result.success(
         serverProfile.copy(
-          lastSpinAt = claimedAt,
+          lastSpinAt = committedSpinAt,
           spinCount = nextSpinCount,
           lastFreeDrinkSpinCount = updatedLastFreeSpin,
           freeDrinkCredits = updatedCredits,
           activeDiscountPercent = updatedDiscount,
-          discountGrantedAt = updatedGrantedAt,
+          discountGrantedAt = committedGrantedAt,
         )
       )
     } catch (e: CancellationException) {
@@ -1458,7 +1519,7 @@ class CafeRepository(
       requireUserId()
       val cleanStatusNote = statusNote.trim().take(200)
       val orderRef = db.collection("Orders").document(order.id)
-      val freshOrderSnap = runCatching { orderRef.get().await() }.getOrNull()
+      val freshOrderSnap = runCatching { getServerFirst(orderRef) }.getOrNull()
       val latestOrder =
         (if (freshOrderSnap != null && freshOrderSnap.exists()) {
           freshOrderSnap.toObject(CafeOrder::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -1473,7 +1534,7 @@ class CafeRepository(
 
       val userRef = db.collection("Users").document(latestOrder.userId)
       path = userRef.path
-      val userSnap = userRef.get().await()
+      val userSnap = getServerFirst(userRef)
       val currentUser =
         if (userSnap.exists()) {
           userSnap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -1492,7 +1553,23 @@ class CafeRepository(
           null
         }
 
-      path = orderRef.path
+      val couponRef = db.collection("LoyaltyCoupons").document(latestOrder.userId)
+      val needsCouponRead =
+        (rewardRestore?.restoreLoyaltyFreeDrink == true) || (!wasCompleted && nowCompleted)
+      val existingCoupon =
+        if (needsCouponRead) {
+          path = couponRef.path
+          val couponSnap = getServerFirst(couponRef)
+          if (couponSnap.exists()) {
+            couponSnap.toObject(LoyaltyCoupon::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+          } else {
+            null
+          }
+        } else {
+          null
+        }
+
+      val batch = db.batch()
       val orderUpdates =
         mutableMapOf<String, Any>(
           "status" to newStatus.name,
@@ -1503,7 +1580,7 @@ class CafeRepository(
       if (rewardRestore?.didRestoreAny == true) {
         orderUpdates["rewardsRestoredOnCancel"] = true
       }
-      orderRef.update(orderUpdates).await()
+      batch.update(orderRef, orderUpdates)
 
       if (currentUser != null) {
         val billing =
@@ -1535,28 +1612,50 @@ class CafeRepository(
             userUpdates["freeDrinkCredits"] = rewardRestore.freeDrinkCredits
           }
         }
-        path = userRef.path
-        userRef.update(userUpdates).await()
+        batch.update(userRef, userUpdates)
       }
 
-      if (rewardRestore?.restoreLoyaltyFreeDrink == true) {
-        val couponRef = db.collection("LoyaltyCoupons").document(latestOrder.userId)
-        path = couponRef.path
-        val couponSnap = couponRef.get().await()
-        if (couponSnap.exists()) {
-          val coupon =
-            couponSnap.toObject(LoyaltyCoupon::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-          if (coupon != null) {
-            couponRef.update(
-              mapOf(
-                "freeDrinksAvailable" to (coupon.freeDrinksAvailable + 1L).coerceAtMost(100L),
-                "totalRedeemed" to (coupon.totalRedeemed - 1L).coerceAtLeast(0L),
-                "updatedAt" to FieldValue.serverTimestamp(),
-              )
-            ).await()
+      var unlockedFreeDrinkTarget: Long? = null
+      if (existingCoupon != null) {
+        var nextFree = existingCoupon.freeDrinksAvailable
+        var nextRedeemed = existingCoupon.totalRedeemed
+        var nextStamps = existingCoupon.stampsCount
+        var nextLastStampedOrderId = existingCoupon.lastStampedOrderId
+        var couponChanged = false
+
+        if (rewardRestore?.restoreLoyaltyFreeDrink == true) {
+          nextFree = (nextFree + 1L).coerceAtMost(100L)
+          nextRedeemed = (nextRedeemed - 1L).coerceAtLeast(0L)
+          couponChanged = true
+        }
+        if (!wasCompleted && nowCompleted && existingCoupon.lastStampedOrderId != latestOrder.id) {
+          val target = existingCoupon.targetStamps.coerceAtLeast(1L)
+          val nextRaw = nextStamps + 1L
+          val unlocked = nextRaw >= target
+          nextStamps = if (unlocked) 0L else nextRaw
+          if (unlocked) {
+            nextFree = (nextFree + 1L).coerceAtMost(100L)
+            unlockedFreeDrinkTarget = target
           }
+          nextLastStampedOrderId = latestOrder.id
+          couponChanged = true
+        }
+        if (couponChanged) {
+          batch.update(
+            couponRef,
+            mapOf(
+              "stampsCount" to nextStamps,
+              "freeDrinksAvailable" to nextFree,
+              "totalRedeemed" to nextRedeemed,
+              "lastStampedOrderId" to nextLastStampedOrderId,
+              "updatedAt" to FieldValue.serverTimestamp(),
+            )
+          )
         }
       }
+
+      path = orderRef.path
+      batch.commit().await()
 
       if (rewardRestore?.didRestoreAny == true) {
         val restoredParts = buildList {
@@ -1571,82 +1670,70 @@ class CafeRepository(
           }
         }
         if (restoredParts.isNotEmpty()) {
-          val restoreNotifRef = db.collection("Notifications").document()
-          path = restoreNotifRef.path
-          restoreNotifRef.set(
+          try {
+            db.collection("Notifications").document().set(
+              mapOf(
+                "recipientId" to latestOrder.userId,
+                "title" to "تمت إعادة مكافأتك بعد إلغاء الطلب".take(100),
+                "body" to "تم إلغاء الطلب من قِبل الإدارة وتمت إعادة ${restoredParts.joinToString(" و ")} إلى حسابك للاستخدام مرة أخرى.".take(400),
+                "type" to NotificationType.LOYALTY_REWARD.name,
+                "orderId" to latestOrder.id,
+                "read" to false,
+                "createdAt" to FieldValue.serverTimestamp(),
+              )
+            ).await()
+          } catch (e: CancellationException) {
+            throw e
+          } catch (e: Exception) {
+            android.util.Log.w("CafeRepository", "Admin cancel reward restore notification failed for orderId=${latestOrder.id}", e)
+          }
+        }
+      }
+
+      val targetReached = unlockedFreeDrinkTarget
+      if (targetReached != null) {
+        try {
+          db.collection("Notifications").document().set(
             mapOf(
               "recipientId" to latestOrder.userId,
-              "title" to "تمت إعادة مكافأتك بعد إلغاء الطلب".take(100),
-              "body" to "تم إلغاء الطلب من قِبل الإدارة وتمت إعادة ${restoredParts.joinToString(" و ")} إلى حسابك للاستخدام مرة أخرى.".take(400),
+              "title" to "ربحت مشروباً مجانياً!",
+              "body" to "أتممت $targetReached طلبات! كوبون المشروب المجاني جاهز للاستخدام.",
               "type" to NotificationType.LOYALTY_REWARD.name,
               "orderId" to latestOrder.id,
               "read" to false,
               "createdAt" to FieldValue.serverTimestamp(),
             )
           ).await()
-        }
-      }
-
-      if (!wasCompleted && nowCompleted) {
-        val couponRef = db.collection("LoyaltyCoupons").document(latestOrder.userId)
-        path = couponRef.path
-        val couponSnap = couponRef.get().await()
-        if (couponSnap.exists()) {
-          val coupon =
-            couponSnap.toObject(LoyaltyCoupon::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-          if (coupon != null && coupon.lastStampedOrderId != latestOrder.id) {
-            val target = coupon.targetStamps.coerceAtLeast(1L)
-            val nextRaw = coupon.stampsCount + 1L
-            val unlockedFreeDrink = nextRaw >= target
-            val nextStamps = if (unlockedFreeDrink) 0L else nextRaw
-            val nextFree =
-              if (unlockedFreeDrink) coupon.freeDrinksAvailable + 1L else coupon.freeDrinksAvailable
-
-            couponRef.update(
-              mapOf(
-                "stampsCount" to nextStamps,
-                "freeDrinksAvailable" to nextFree,
-                "lastStampedOrderId" to latestOrder.id,
-                "updatedAt" to FieldValue.serverTimestamp(),
-              )
-            ).await()
-
-            if (unlockedFreeDrink) {
-              db.collection("Notifications").document().set(
-                mapOf(
-                  "recipientId" to latestOrder.userId,
-                  "title" to "ربحت مشروباً مجانياً!",
-                  "body" to "أتممت $target طلبات! كوبون المشروب المجاني جاهز للاستخدام.",
-                  "type" to NotificationType.LOYALTY_REWARD.name,
-                  "orderId" to latestOrder.id,
-                  "read" to false,
-                  "createdAt" to FieldValue.serverTimestamp(),
-                )
-              ).await()
-            }
-          }
+        } catch (e: CancellationException) {
+          throw e
+        } catch (e: Exception) {
+          android.util.Log.w("CafeRepository", "Loyalty unlock notification failed for orderId=${latestOrder.id}", e)
         }
       }
 
       // Customer receives an order status notification ONLY when the order is delivered (COMPLETED)
       if (OrderNotificationPolicy.shouldNotifyCustomerOnStatusChange(previousStatus, newStatus)) {
-        val notifRef = db.collection("Notifications").document()
-        path = notifRef.path
-        val deliveredMsg = "تم تسليم طلبك (${order.itemsSummary}). صحة وعافية!"
-        val fullBody =
-          if (cleanStatusNote.isNotBlank()) "$deliveredMsg — $cleanStatusNote" else deliveredMsg
+        try {
+          val deliveredMsg = "تم تسليم طلبك (${order.itemsSummary}). صحة وعافية!"
+          val fullBody =
+            if (cleanStatusNote.isNotBlank()) "$deliveredMsg — $cleanStatusNote" else deliveredMsg
 
-        notifRef.set(
-          mapOf(
-            "recipientId" to order.userId,
-            "title" to "تم تسليم طلبك".take(100),
-            "body" to fullBody.take(400),
-            "type" to NotificationType.ORDER_STATUS.name,
-            "orderId" to order.id,
-            "read" to false,
-            "createdAt" to FieldValue.serverTimestamp(),
-          )
-        ).await()
+          db.collection("Notifications").document().set(
+            mapOf(
+              "recipientId" to order.userId,
+              "title" to "تم تسليم طلبك".take(100),
+              "body" to fullBody.take(400),
+              "type" to NotificationType.ORDER_STATUS.name,
+              "orderId" to order.id,
+              "read" to false,
+              "createdAt" to FieldValue.serverTimestamp(),
+            )
+          ).await()
+        } catch (e: CancellationException) {
+          throw e
+        } catch (e: Exception) {
+          android.util.Log.w("CafeRepository", "Delivered notification failed for orderId=${order.id}", e)
+        }
       }
 
       Result.success(Unit)
@@ -1803,7 +1890,7 @@ class CafeRepository(
         val generatedCode = ReferralLogic.generateCodeForUid(newUid)
         path = userRef.path
         val payload =
-          mapOf(
+          mutableMapOf<String, Any>(
             "userId" to newUid,
             "fullName" to cleanName,
             "phone" to cleanPhone,
@@ -1828,6 +1915,9 @@ class CafeRepository(
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp(),
           )
+        if (cleanDiscount > 0L) {
+          payload["discountGrantedAt"] = FieldValue.serverTimestamp()
+        }
         userRef.set(payload).await()
 
         if (generatedCode.isNotBlank()) {
@@ -1862,6 +1952,9 @@ class CafeRepository(
       } else {
         val userRef = db.collection("Users").document(existingUserId)
         path = userRef.path
+        val existingSnap = runCatching { getServerFirst(userRef) }.getOrNull()
+        val existingCode = existingSnap?.getString("referralCode").orEmpty().trim()
+        val resolvedCode = existingCode.ifBlank { ReferralLogic.generateCodeForUid(existingUserId) }
         val updates =
           mutableMapOf<String, Any>(
             "fullName" to cleanName,
@@ -1877,6 +1970,12 @@ class CafeRepository(
             "freeDrinkCredits" to cleanCredits,
             "updatedAt" to FieldValue.serverTimestamp(),
           )
+        if (cleanDiscount > 0L) {
+          updates["discountGrantedAt"] = FieldValue.serverTimestamp()
+        }
+        if (existingCode.isBlank() && resolvedCode.isNotBlank()) {
+          updates["referralCode"] = resolvedCode
+        }
         if (cleanTotalOrders != null) {
           updates["totalOrders"] = cleanTotalOrders
           if (cleanTotalOrders == 0L) {
@@ -1887,6 +1986,22 @@ class CafeRepository(
           updates["completedOrders"] = cleanCompletedOrders
         }
         userRef.update(updates).await()
+
+        if (resolvedCode.isNotBlank()) {
+          val codeRef = db.collection("ReferralCodes").document(resolvedCode)
+          val codeSnap = runCatching { getServerFirst(codeRef) }.getOrNull()
+          if (codeSnap == null || !codeSnap.exists()) {
+            runCatching {
+              codeRef.set(
+                mapOf(
+                  "code" to resolvedCode,
+                  "ownerUserId" to existingUserId,
+                  "createdAt" to FieldValue.serverTimestamp(),
+                )
+              ).await()
+            }
+          }
+        }
       }
       Result.success(Unit)
     } catch (e: CancellationException) {

@@ -1521,4 +1521,109 @@ test("Customer cancelling PENDING order atomically restores consumed discounts &
   await assertSucceeds(bobBatch.commit());
 });
 
+test("Referral linking grants invitee instant referralDiscountPercent matching CafeConfig and blocks forgery", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieUid = "charlie_ref_1";
+  const charlieDb = testEnv.authenticatedContext(charlieUid).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+
+  await assertSucceeds(
+    adminDb.collection("CafeConfig").doc("main").set(
+      validConfigPayload({
+        referralEnabled: true,
+        referralRewardType: "DISCOUNT",
+        referralDiscountPercent: 15,
+      })
+    )
+  );
+  await assertSucceeds(
+    aliceDb.collection("Users").doc(ALICE_UID).set(validUserPayload(ALICE_UID, { referralCode: "RO-ALICE1" }))
+  );
+  await assertSucceeds(
+    aliceDb.collection("ReferralCodes").doc("RO-ALICE1").set({
+      code: "RO-ALICE1",
+      ownerUserId: ALICE_UID,
+      createdAt: pastDate(3000),
+    })
+  );
+  await assertSucceeds(bobDb.collection("Users").doc(BOB_UID).set(validUserPayload(BOB_UID)));
+  await assertSucceeds(charlieDb.collection("Users").doc(charlieUid).set(validUserPayload(charlieUid)));
+
+  // Forgery: Bob cannot grant himself 50% when CafeConfig/main specifies 15%
+  await assertFails(
+    bobDb.collection("Users").doc(BOB_UID).update({
+      referredByCode: "RO-ALICE1",
+      referredByUserId: ALICE_UID,
+      referralDiscountPercent: 50,
+      updatedAt: pastDate(200),
+    })
+  );
+
+  // Valid link grants invitee Bob the configured 15% immediately
+  await assertSucceeds(
+    bobDb.collection("Users").doc(BOB_UID).update({
+      referredByCode: "RO-ALICE1",
+      referredByUserId: ALICE_UID,
+      referralDiscountPercent: 15,
+      updatedAt: pastDate(150),
+    })
+  );
+
+  // When referral program is disabled, invitee cannot grant referralDiscountPercent
+  await assertSucceeds(
+    adminDb.collection("CafeConfig").doc("main").update({
+      referralEnabled: false,
+      updatedAt: pastDate(100),
+    })
+  );
+  await assertFails(
+    charlieDb.collection("Users").doc(charlieUid).update({
+      referredByCode: "RO-ALICE1",
+      referredByUserId: ALICE_UID,
+      referralDiscountPercent: 15,
+      updatedAt: pastDate(50),
+    })
+  );
+});
+
+test("Customer cancelling PENDING order tolerates minor clock skew in restored discountGrantedAt", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const slightlyAheadGranted = new Date(Date.now() + 30 * 1000); // +30s minor client clock skew
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("Users").doc(ALICE_UID).set(
+      validUserPayload(ALICE_UID, {
+        activeDiscountPercent: 0,
+      })
+    );
+    await db.collection("Orders").doc("ord_skew_cancel_1").set({
+      ...validOrderPayload(ALICE_UID),
+      appliedWheelDiscountPercent: 25,
+      appliedWheelDiscountGrantedAt: slightlyAheadGranted,
+      rewardsRestoredOnCancel: false,
+    });
+  });
+
+  const cancelBatch = aliceDb.batch();
+  cancelBatch.update(aliceDb.collection("Orders").doc("ord_skew_cancel_1"), {
+    status: "CANCELLED",
+    rewardsRestoredOnCancel: true,
+    updatedAt: pastDate(100),
+  });
+  cancelBatch.update(aliceDb.collection("Users").doc(ALICE_UID), {
+    lastOrderId: "ord_skew_cancel_1",
+    lastOrderStatus: "CANCELLED",
+    activeDiscountPercent: 25,
+    discountGrantedAt: slightlyAheadGranted,
+    updatedAt: pastDate(100),
+  });
+  await assertSucceeds(cancelBatch.commit());
+});
+
+
 

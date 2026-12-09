@@ -837,7 +837,7 @@ private fun ProfileReferralCodeCard(
 
       if (cafeConfig.referralEnabled) {
         Text(
-          text = "شارك كودك مع أصدقائك؛ تحصل على $rewardDesc عند دعوتهم.",
+          text = "شارك كودك مع أصدقائك؛ يحصل صديقك على حسم ${cafeConfig.referralDiscountPercent}% فوراً عند ربط الكود، وتحصل أنت على $rewardDesc عند أول طلب له.",
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -847,7 +847,7 @@ private fun ProfileReferralCodeCard(
           modifier = Modifier.fillMaxWidth().testTag("referral_activation_rule_notice"),
         ) {
           Text(
-            text = "ملاحظة: تُفعّل مكافأة كود الدعوة وتُضاف لحسابك تلقائياً فور قيام صديقك المدعو بعملية طلبه الأول من المقهى.",
+            text = "ملاحظة: يحصل الصديق المدعو على الحسم فور ربط الكود ويمكنه استخدامه في السلة، وتُفعّل مكافأتك تلقائياً فور قيامه بطلبه الأول من المقهى.",
             style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
             color = MaterialTheme.colorScheme.onSecondaryContainer,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -947,10 +947,13 @@ private fun ProfileReferralCodeCard(
             )
             Text(
               text =
-                if (profile.totalOrders > 0L || profile.recentOrderIds.isNotEmpty()) {
-                  "تم ربط وتفعيل كود الدعوة: ${profile.referredByCode}"
-                } else {
-                  "تم ربط كود الدعوة (${profile.referredByCode}) — تُفعّل المكافأة فور طلبك الأول"
+                when {
+                  profile.referralDiscountPercent > 0L ->
+                    "تم ربط كود الدعوة (${profile.referredByCode}) — لديك حسم ${profile.referralDiscountPercent}% جاهز للاستخدام في السلة"
+                  profile.totalOrders > 0L || profile.recentOrderIds.isNotEmpty() ->
+                    "تم ربط وتفعيل كود الدعوة: ${profile.referredByCode}"
+                  else ->
+                    "تم ربط كود الدعوة (${profile.referredByCode}) — تُفعّل مكافأة صديقك فور طلبك الأول"
                 },
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -960,7 +963,7 @@ private fun ProfileReferralCodeCard(
       } else if (cafeConfig.referralEnabled) {
         HorizontalDivider()
         Text(
-          text = "هل دعاك صديق؟ أدخل كود الدعوة الخاص به (تُفعّل المكافأة عند أول طلب لك):",
+          text = "هل دعاك صديق؟ أدخل كود الدعوة للحصول على حسم ${cafeConfig.referralDiscountPercent}% فوراً:",
           style = MaterialTheme.typography.labelLarge,
         )
         FlowRow(
@@ -1012,7 +1015,7 @@ private fun shareReferralCodeViaWhatsApp(
       append("جرّب $cleanCafeName واطلب مشروباتك المفضلة بسهولة!\n")
       append("استخدم كود الدعوة الخاص بي عند التسجيل أو قبل طلبك الأول: $referralCode")
       if (rewardDesc.isNotBlank()) {
-        append("\n(واحصل على $rewardDesc عند طلبك الأول)")
+        append("\n(تحصل على حسم فوري عند استخدام الكود)")
       }
     }
   val whatsappIntent =

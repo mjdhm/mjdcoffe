@@ -130,6 +130,7 @@ fun OrderStatusTrackerScreen(
   orderState: UiState<CafeOrder?>,
   currencyLabel: String,
   cafeOpen: Boolean = true,
+  cancellingOrderIds: Set<String> = emptySet(),
   onCancelOrder: (String) -> Unit,
   onReorder: (CafeOrder) -> Unit = {},
   onBack: () -> Unit,
@@ -482,13 +483,25 @@ fun OrderStatusTrackerScreen(
                 }
 
                 if (currentStatus == OrderStatus.PENDING) {
+                  val isCancelling = order.id in cancellingOrderIds
                   Spacer(Modifier.height(6.dp))
                   OutlinedButton(
                     onClick = { onCancelOrder(order.id) },
+                    enabled = !isCancelling,
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                     modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("tracker_cancel_button"),
                   ) {
-                    Text("إلغاء الطلب")
+                    if (isCancelling) {
+                      CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.error,
+                      )
+                      Spacer(Modifier.width(8.dp))
+                      Text("جاري إلغاء الطلب...")
+                    } else {
+                      Text("إلغاء الطلب")
+                    }
                   }
                 } else if (!currentStatus.isActive() && order.items.isNotEmpty()) {
                   Spacer(Modifier.height(6.dp))

@@ -781,5 +781,24 @@ class UserRequestedFeaturesTest {
     assertEquals(0L, expiredResult.restoredWheelDiscountPercent)
     assertEquals(0L, expiredResult.activeDiscountPercent)
     assertEquals(25L, expiredResult.expiredWheelDiscountPercent)
+
+    // Equal-percentage newer spin timestamp already on customer profile is NOT downgraded to older order timestamp
+    val freshExistingSpin = Timestamp(Date(nowMs - 30_000L))
+    val equalPercentCustomer =
+      customer.copy(
+        activeDiscountPercent = 15L,
+        discountGrantedAt = freshExistingSpin,
+      )
+    val equalPercentResult =
+      OrderDiscountRestorePolicy.evaluateOnCancel(
+        currentUser = equalPercentCustomer,
+        order = pendingOrder,
+        previousStatus = OrderStatus.PENDING,
+        newStatus = OrderStatus.CANCELLED,
+        nowMs = nowMs,
+      )
+    assertEquals(0L, equalPercentResult.restoredWheelDiscountPercent)
+    assertEquals(15L, equalPercentResult.activeDiscountPercent)
+    assertEquals(freshExistingSpin, equalPercentResult.discountGrantedAt)
   }
 }

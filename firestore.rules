@@ -82,7 +82,7 @@ service cloud.firestore {
              (lastSpinAt == null || (lastSpinAt is timestamp && lastSpinAt <= request.time)) &&
              (spinCount == null || (spinCount is int && spinCount >= 0 && spinCount <= 1000000)) &&
              (lastFreeSpin == null || (lastFreeSpin is int && lastFreeSpin >= 0 && lastFreeSpin <= 1000000)) &&
-             (discountGrantedAt == null || (discountGrantedAt is timestamp && discountGrantedAt <= request.time)) &&
+             (discountGrantedAt == null || (discountGrantedAt is timestamp && (discountGrantedAt <= request.time || (lastOrderStatus == 'CANCELLED' && discountGrantedAt <= request.time + duration.value(2, 'h'))))) &&
              data.activeDiscountPercent is int && data.activeDiscountPercent >= 0 && data.activeDiscountPercent <= 100 &&
              (referralDiscount == null || (referralDiscount is int && referralDiscount >= 0 && referralDiscount <= 100)) &&
              data.freeDrinkCredits is int && data.freeDrinkCredits >= 0 && data.freeDrinkCredits <= 100 &&
@@ -312,6 +312,21 @@ service cloud.firestore {
       allow delete: if isValidId(userId) && isAdmin();
     }
 
+    function isValidInviteeReferralDiscountGrant() {
+      let hasCfg = exists(/databases/$(database)/documents/CafeConfig/main);
+      let cfgData = hasCfg ? get(/databases/$(database)/documents/CafeConfig/main).data : {};
+      let cfgPctRaw = cfgData.get('referralDiscountPercent', 15);
+      let cfgPct = (cfgPctRaw is int) ? cfgPctRaw : 15;
+      let exRefRaw = existing().get('referralDiscountPercent', 0);
+      let exRefPct = (exRefRaw is int) ? exRefRaw : 0;
+      let referralEnabled = cfgData.get('referralEnabled', true) == true;
+      return referralEnabled &&
+             incoming().referralDiscountPercent is int &&
+             incoming().referralDiscountPercent >= 1 &&
+             incoming().referralDiscountPercent <= 50 &&
+             incoming().referralDiscountPercent == (exRefPct >= cfgPct ? exRefPct : cfgPct);
+    }
+
     function canUpdateUserWithDiff(userId) {
       let affected = incoming().diff(existing()).affectedKeys();
       return (isAdmin() && affected.hasOnly([
@@ -330,7 +345,13 @@ service cloud.firestore {
           (!('referralCode' in incoming()) || !('referralCode' in existing()) || existing().referralCode == null || existing().referralCode == '' || incoming().referralCode == existing().referralCode)
         ) ||
         (
-          affected.hasOnly(['referredByCode', 'referredByUserId', 'updatedAt']) &&
+          (
+            affected.hasOnly(['referredByCode', 'referredByUserId', 'updatedAt']) ||
+            (
+              affected.hasOnly(['referredByCode', 'referredByUserId', 'referralDiscountPercent', 'updatedAt']) &&
+              isValidInviteeReferralDiscountGrant()
+            )
+          ) &&
           (!('referredByUserId' in existing()) || existing().referredByUserId == null || existing().referredByUserId == '') &&
           incoming().referredByUserId is string &&
           incoming().referredByUserId.size() >= 1 &&

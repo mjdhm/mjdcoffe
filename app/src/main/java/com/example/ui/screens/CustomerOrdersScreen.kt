@@ -70,6 +70,7 @@ fun CustomerOrdersScreen(
   cafeConfig: CafeConfig,
   userProfileState: UiState<UserProfile?>,
   ordersState: UiState<List<CafeOrder>>,
+  cancellingOrderIds: Set<String> = emptySet(),
   onUpdateProfile: (String, String, String, String, () -> Unit) -> Unit,
   onCancelOrder: (String) -> Unit,
   onTrackOrder: (String) -> Unit,
@@ -238,6 +239,7 @@ fun CustomerOrdersScreen(
               currencyLabel = cafeConfig.currencyLabel,
               onTrackDetails = { onTrackOrder(activeOrder.id) },
               onCancelOrder = { onCancelOrder(activeOrder.id) },
+              isCancelling = activeOrder.id in cancellingOrderIds,
             )
           }
         }
@@ -356,11 +358,22 @@ fun CustomerOrdersScreen(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                   ) {
                     if (status == OrderStatus.PENDING) {
+                      val isCancelling = order.id in cancellingOrderIds
                       OutlinedButton(
                         onClick = { onCancelOrder(order.id) },
+                        enabled = !isCancelling,
                         modifier = Modifier.minimumInteractiveComponentSize(),
                       ) {
-                        Text("إلغاء")
+                        if (isCancelling) {
+                          CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                          )
+                          Spacer(Modifier.width(6.dp))
+                          Text("جاري الإلغاء...")
+                        } else {
+                          Text("إلغاء")
+                        }
                       }
                     }
                     if (order.items.isNotEmpty()) {

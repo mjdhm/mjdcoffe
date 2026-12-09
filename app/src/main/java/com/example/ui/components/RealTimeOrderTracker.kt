@@ -42,6 +42,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -77,6 +78,7 @@ fun RealTimeOrderTrackingSection(
   currencyLabel: String,
   onTrackDetails: (String) -> Unit,
   onCancelOrder: (String) -> Unit,
+  cancellingOrderIds: Set<String> = emptySet(),
   modifier: Modifier = Modifier,
 ) {
   val activeOrder = (activeOrderState as? UiState.Success)?.data
@@ -94,6 +96,7 @@ fun RealTimeOrderTrackingSection(
           currencyLabel = currencyLabel,
           onTrackDetails = { onTrackDetails(activeOrder.id) },
           onCancelOrder = { onCancelOrder(activeOrder.id) },
+          isCancelling = activeOrder.id in cancellingOrderIds,
         )
       }
     }
@@ -122,6 +125,7 @@ fun RealTimeActiveOrderCard(
   currencyLabel: String,
   onTrackDetails: () -> Unit,
   onCancelOrder: () -> Unit,
+  isCancelling: Boolean = false,
   modifier: Modifier = Modifier,
 ) {
   val currentStatus = OrderStatus.fromRaw(order.status)
@@ -318,10 +322,21 @@ fun RealTimeActiveOrderCard(
             if (currentStatus == OrderStatus.PENDING) {
               OutlinedButton(
                 onClick = onCancelOrder,
+                enabled = !isCancelling,
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                 modifier = Modifier.minimumInteractiveComponentSize().testTag("cancel_active_order_button"),
               ) {
-                Text("إلغاء")
+                if (isCancelling) {
+                  CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.error,
+                  )
+                  Spacer(Modifier.width(6.dp))
+                  Text("جاري الإلغاء...")
+                } else {
+                  Text("إلغاء")
+                }
               }
             }
             Button(

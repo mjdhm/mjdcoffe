@@ -440,6 +440,7 @@ private fun AuthenticatedCafeShell(
   val menuLayoutMode by viewModel.menuLayoutMode.collectAsStateWithLifecycle()
   val popularItemIds by viewModel.popularItemIds.collectAsStateWithLifecycle()
   val isResettingCustomers by viewModel.isResettingCustomers.collectAsStateWithLifecycle()
+  val cancellingOrderIds by viewModel.cancellingOrderIds.collectAsStateWithLifecycle()
 
   val cartItems by cartViewModel.selectedItems.collectAsStateWithLifecycle()
   val cartItemCount by cartViewModel.totalItemCount.collectAsStateWithLifecycle()
@@ -1192,6 +1193,7 @@ private fun AuthenticatedCafeShell(
                   }
                 },
                 onCancelOrder = viewModel::cancelOrder,
+                cancellingOrderIds = cancellingOrderIds,
               )
 
             tabIndex == CustomerTab.CART ->
@@ -1246,6 +1248,7 @@ private fun AuthenticatedCafeShell(
                   orderState = trackedOrderState,
                   currencyLabel = cafeConfig.currencyLabel,
                   cafeOpen = cafeConfig.open,
+                  cancellingOrderIds = cancellingOrderIds,
                   onCancelOrder = viewModel::cancelOrder,
                   onReorder = handleReorder,
                   onBack = { popCustomerNav() },
@@ -1255,6 +1258,7 @@ private fun AuthenticatedCafeShell(
                   cafeConfig = cafeConfig,
                   userProfileState = userProfileState,
                   ordersState = customerOrdersState,
+                  cancellingOrderIds = cancellingOrderIds,
                   onUpdateProfile = viewModel::updateProfile,
                   onCancelOrder = viewModel::cancelOrder,
                   onTrackOrder = { orderId ->

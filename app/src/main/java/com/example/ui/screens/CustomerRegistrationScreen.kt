@@ -303,7 +303,7 @@ fun CustomerRegistrationScreen(
                 onValueChange = { referralInput = it.uppercase(Locale.US).take(16) },
                 label = { Text("كود دعوة صديق (اختياري)") },
                 placeholder = { Text("RO-XXXXXX") },
-                supportingText = { Text("تُفعّل مكافأة الدعوة لصديقك تلقائياً فور قيامك بطلبك الأول") },
+                supportingText = { Text("تحصل على حسم فوري عند إدخال الكود، وتُفعّل مكافأة صديقك فور طلبك الأول") },
                 leadingIcon = { Icon(Icons.Filled.CardGiftcard, contentDescription = null) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),

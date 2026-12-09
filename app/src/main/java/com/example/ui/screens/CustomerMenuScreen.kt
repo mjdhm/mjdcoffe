@@ -132,6 +132,7 @@ fun CustomerMenuScreen(
   onOpenCart: () -> Unit,
   onTrackOrder: (String) -> Unit = {},
   onCancelOrder: (String) -> Unit = {},
+  cancellingOrderIds: Set<String> = emptySet(),
 ) {
   var selectedCategory by remember { mutableStateOf(ALL_CATEGORY_LABEL) }
   var searchQuery by remember { mutableStateOf("") }
@@ -348,6 +349,7 @@ fun CustomerMenuScreen(
                 currencyLabel = cafeConfig.currencyLabel,
                 onTrackDetails = onTrackOrder,
                 onCancelOrder = onCancelOrder,
+                cancellingOrderIds = cancellingOrderIds,
               )
             }
           }
@@ -613,7 +615,7 @@ fun CustomerMenuScreen(
         currencyLabel = cafeConfig.currencyLabel,
         cafeOpen = cafeConfig.open,
         statusNoticeVisible = cafeConfig.statusNoticeVisible,
-        confirmActionLabel = "تأكيد الطلب",
+        confirmActionLabel = "إضافة للسلة",
         onConfirmAdd = { qty, summary ->
           onAddToCart(activeProduct, qty, summary)
         },

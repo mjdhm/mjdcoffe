@@ -620,37 +620,46 @@ class CafeViewModel(
     }
   }
 
+  private val _cancellingOrderIds = MutableStateFlow<Set<String>>(emptySet())
+  val cancellingOrderIds: StateFlow<Set<String>> = _cancellingOrderIds.asStateFlow()
+
   fun cancelOrder(orderId: String) {
+    if (orderId.isBlank() || orderId in _cancellingOrderIds.value) return
     viewModelScope.launch {
-      val res = repository.cancelPendingOrder(orderId)
-      res.fold(
-        onSuccess = { restore ->
-          val msg =
-            when {
-              restore?.didRestoreAny == true -> {
-                val parts = buildList {
-                  if (restore.restoredWheelDiscountPercent > 0L) {
-                    add("حسم ${restore.restoredWheelDiscountPercent}%")
+      _cancellingOrderIds.value = _cancellingOrderIds.value + orderId
+      try {
+        val res = repository.cancelPendingOrder(orderId)
+        res.fold(
+          onSuccess = { restore ->
+            val msg =
+              when {
+                restore?.didRestoreAny == true -> {
+                  val parts = buildList {
+                    if (restore.restoredWheelDiscountPercent > 0L) {
+                      add("حسم ${restore.restoredWheelDiscountPercent}%")
+                    }
+                    if (restore.restoredReferralDiscountPercent > 0L) {
+                      add("حسم الدعوة ${restore.restoredReferralDiscountPercent}%")
+                    }
+                    if (restore.restoredWheelFreeDrink || restore.restoreLoyaltyFreeDrink) {
+                      add("المشروب المجاني")
+                    }
                   }
-                  if (restore.restoredReferralDiscountPercent > 0L) {
-                    add("حسم الدعوة ${restore.restoredReferralDiscountPercent}%")
-                  }
-                  if (restore.restoredWheelFreeDrink || restore.restoreLoyaltyFreeDrink) {
-                    add("المشروب المجاني")
-                  }
+                  "تم إلغاء الطلب وإعادة ${parts.joinToString(" و ")} إلى حسابك للاستخدام ضمن مدة صلاحيته"
                 }
-                "تم إلغاء الطلب وإعادة ${parts.joinToString(" و ")} إلى حسابك للاستخدام ضمن مدة صلاحيته"
+                (restore?.expiredWheelDiscountPercent ?: 0L) > 0L ->
+                  "تم إلغاء الطلب (انتهت مدة صلاحية الحسم السابق)"
+                else -> "تم إلغاء الطلب"
               }
-              (restore?.expiredWheelDiscountPercent ?: 0L) > 0L ->
-                "تم إلغاء الطلب (انتهت مدة صلاحية الحسم السابق)"
-              else -> "تم إلغاء الطلب"
-            }
-          _snackbarEvents.tryEmit(msg)
-        },
-        onFailure = { error ->
-          _snackbarEvents.tryEmit(error.message ?: "تعذر إلغاء الطلب")
-        },
-      )
+            _snackbarEvents.tryEmit(msg)
+          },
+          onFailure = { error ->
+            _snackbarEvents.tryEmit(error.message ?: "تعذر إلغاء الطلب")
+          },
+        )
+      } finally {
+        _cancellingOrderIds.value = _cancellingOrderIds.value - orderId
+      }
     }
   }
 
@@ -768,12 +777,28 @@ class CafeViewModel(
       _isRedeemingReferral.value = true
       try {
         val res = repository.redeemReferralCode(rawCode)
-        if (res.isSuccess) {
-          _snackbarEvents.tryEmit(res.getOrNull() ?: "تم تفعيل كود الدعوة بنجاح!")
-          onSuccess()
-        } else {
-          _snackbarEvents.tryEmit(res.exceptionOrNull()?.message ?: "تعذر تفعيل كود الدعوة")
-        }
+        res.fold(
+          onSuccess = { outcome ->
+            val updatedCache =
+              withContext(Dispatchers.IO) {
+                profileCache.markReferredBy(
+                  userId = currentUserId,
+                  referralCodeUsed = outcome.normalizedCode,
+                  referrerUserId = outcome.referrerUserId,
+                  grantedReferralDiscountPercent = outcome.grantedDiscountPercent,
+                )
+              }
+            if (updatedCache != null) {
+              _cachedRegistration.value = updatedCache
+              _lastSavedRegistration.value = updatedCache
+            }
+            _snackbarEvents.tryEmit(outcome.message)
+            onSuccess()
+          },
+          onFailure = { error ->
+            _snackbarEvents.tryEmit(error.message ?: "تعذر تفعيل كود الدعوة")
+          },
+        )
       } finally {
         _isRedeemingReferral.value = false
       }

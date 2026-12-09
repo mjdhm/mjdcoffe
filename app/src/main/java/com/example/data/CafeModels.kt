@@ -192,8 +192,8 @@ object OrderDiscountRestorePolicy {
             nowMs = nowMs,
           ) > 0L
       if (stillValid) {
-        restoredWheelPct = orderWheelPct
-        if (orderWheelPct >= existingValidWheel) {
+        if (orderWheelPct > existingValidWheel) {
+          restoredWheelPct = orderWheelPct
           nextWheelPct = orderWheelPct
           nextGrantedAt = orderGrantedAt
         }
