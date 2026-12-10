@@ -1,4 +1,4 @@
-name: Build Android APK
+name: Build & Sign Release APK and AAB
 
 on:
   push:
@@ -18,34 +18,112 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Create google-services.json
-        run: echo '${{ secrets.GOOGLE_SERVICES_JSON }}' > app/google-services.json
-
-      - name: Prepare Keystores
+      - name: Configure google-services.json
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          echo "${{ secrets.SIGNING_KEY_BASE64 }}" | base64 -d > release-key.keystore
-          keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            echo "Using GOOGLE_SERVICES_JSON from GitHub Secrets."
+          elif [ -f app/google-services.json ]; then
+            echo "Using repository app/google-services.json."
+          else
+            echo "::error::Missing app/google-services.json and secrets.GOOGLE_SERVICES_JSON is empty."
+            exit 1
+          fi
+
+      - name: Prepare Release Keystore
+        env:
+          SIGNING_KEY_BASE64: ${{ secrets.SIGNING_KEY_BASE64 }}
+          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          ALIAS_NAME: ${{ secrets.ALIAS_NAME }}
+        run: |
+          if [ -z "$SIGNING_KEY_BASE64" ] || [ -z "$KEY_STORE_PASSWORD" ]; then
+            echo "::error::Missing required GitHub Secrets: SIGNING_KEY_BASE64 and KEY_STORE_PASSWORD must be configured."
+            exit 1
+          fi
+
+          EFFECTIVE_KEY_PASS="${KEY_PASSWORD:-$KEY_STORE_PASSWORD}"
+          SRC_ALIAS="${ALIAS_NAME:-upload}"
+
+          printf '%s' "$SIGNING_KEY_BASE64" | tr -d '[:space:]' | base64 -d > release-key.keystore
+
+          if [ "$SRC_ALIAS" = "upload" ]; then
+            cp release-key.keystore ci-upload.jks
+          else
+            keytool -importkeystore -noprompt \
+              -srckeystore release-key.keystore \
+              -srcstorepass "$KEY_STORE_PASSWORD" \
+              -srcalias "$SRC_ALIAS" \
+              -srckeypass "$EFFECTIVE_KEY_PASS" \
+              -destkeystore ci-upload.jks \
+              -deststorepass "$KEY_STORE_PASSWORD" \
+              -destalias "upload" \
+              -destkeypass "$EFFECTIVE_KEY_PASS"
+          fi
+
+          CERT_INFO=$(keytool -list -v -keystore ci-upload.jks -storepass "$KEY_STORE_PASSWORD" -alias upload)
+          SHA1=$(printf '%s\n' "$CERT_INFO" | awk -F': ' '/SHA1:/{print $2; exit}')
+          SHA256=$(printf '%s\n' "$CERT_INFO" | awk -F': ' '/SHA256:/{print $2; exit}')
+
+          echo "Release Keystore SHA-1: $SHA1"
+          echo "Release Keystore SHA-256: $SHA256"
+
+          {
+            echo "### Release Signing Certificate"
+            echo "- **SHA-1:** \`$SHA1\`"
+            echo "- **SHA-256:** \`$SHA256\`"
+            echo ""
+            echo "Add both fingerprints to **Firebase Console → Project Settings → Android App** so Google Sign-In works on release builds."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "KEYSTORE_PATH=${{ github.workspace }}/ci-upload.jks" >> "$GITHUB_ENV"
+          echo "::add-mask::$KEY_STORE_PASSWORD"
+          echo "::add-mask::$EFFECTIVE_KEY_PASS"
+          echo "STORE_PASSWORD=$KEY_STORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "KEY_PASSWORD=$EFFECTIVE_KEY_PASS" >> "$GITHUB_ENV"
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Build Debug APK
-        run: ./gradlew assembleDebug
+      - name: Build Signed Release APK and AAB
+        run: ./gradlew assembleRelease bundleRelease --no-daemon
 
-      - name: Align and Sign APK
+      - name: Verify Release Signatures & Non-Debuggable Build
         run: |
-          BUILD_TOOLS=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -n 1)
-          "$BUILD_TOOLS/zipalign" -p -f 4 app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/app-aligned.apk
-          "$BUILD_TOOLS/apksigner" sign \
-            --ks release-key.keystore \
-            --ks-pass "pass:${{ secrets.KEY_STORE_PASSWORD }}" \
-            --key-pass "pass:${{ secrets.KEY_PASSWORD }}" \
-            --ks-key-alias "${{ secrets.ALIAS_NAME }}" \
-            --out app/build/outputs/apk/debug/app-signed.apk \
-            app/build/outputs/apk/debug/app-aligned.apk
+          RELEASE_APK="app/build/outputs/apk/release/app-release.apk"
+          RELEASE_AAB="app/build/outputs/bundle/release/app-release.aab"
 
-      - name: Upload APK
+          test -f "$RELEASE_APK"
+          test -f "$RELEASE_AAB"
+
+          SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          BUILD_TOOLS=$(ls -d "$SDK_DIR"/build-tools/* | sort -V | tail -n 1)
+          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$RELEASE_APK"
+
+          if "$BUILD_TOOLS/aapt2" dump badging "$RELEASE_APK" | grep -q "application-debuggable"; then
+            echo "::error::Release APK must not be debuggable."
+            exit 1
+          fi
+
+          set -o pipefail
+          jarsigner -verify "$RELEASE_AAB" | grep -q "jar verified."
+
+      - name: Upload Signed Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: app-debug
-          path: app/build/outputs/apk/debug/app-signed.apk
+          name: app-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+
+      - name: Upload Signed Release AAB (Google Play)
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-release-aab
+          path: app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+
+      - name: Clean up temporary keystore files
+        if: always()
+        run: rm -f release-key.keystore ci-upload.jks
