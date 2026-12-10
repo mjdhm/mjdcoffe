@@ -876,15 +876,13 @@ private fun CartLineItemRow(
               FilterChip(
                 selected = selected,
                 onClick = {
-                  if (!selected) {
-                    onUpdateCustomization(
-                      DrinkCustomizationLogic.buildDrinkSummary(
-                        size = parsed.size,
-                        sugar = sugar,
-                        customNote = parsed.customNote,
-                      )
+                  onUpdateCustomization(
+                    DrinkCustomizationLogic.buildDrinkSummary(
+                      size = parsed.size,
+                      sugar = if (selected) "" else sugar,
+                      customNote = parsed.customNote,
                     )
-                  }
+                  )
                 },
                 label = { Text(sugar) },
                 leadingIcon =

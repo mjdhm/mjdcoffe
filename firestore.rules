@@ -68,46 +68,32 @@ service cloud.firestore {
 
     // --- ENTITY VALIDATION HELPERS ---
     function isValidUserMeta(data) {
-      let lastOrderId = data.get('lastOrderId', null);
-      let lastOrderStatus = data.get('lastOrderStatus', null);
-      let lastSpinAt = data.get('lastSpinAt', null);
-      let spinCount = data.get('spinCount', null);
-      let lastFreeSpin = data.get('lastFreeDrinkSpinCount', null);
-      let discountGrantedAt = data.get('discountGrantedAt', null);
-      let referralDiscount = data.get('referralDiscountPercent', null);
-      let referralCode = data.get('referralCode', null);
-      let createdAt = data.get('createdAt', null);
-      return (lastOrderId == null || (lastOrderId is string && lastOrderId.size() <= 128)) &&
-             (lastOrderStatus == null || (lastOrderStatus is string && isValidOrderStatus(lastOrderStatus))) &&
-             (lastSpinAt == null || (lastSpinAt is timestamp && lastSpinAt <= request.time)) &&
-             (spinCount == null || (spinCount is int && spinCount >= 0 && spinCount <= 1000000)) &&
-             (lastFreeSpin == null || (lastFreeSpin is int && lastFreeSpin >= 0 && lastFreeSpin <= 1000000)) &&
-             (discountGrantedAt == null || (discountGrantedAt is timestamp && (discountGrantedAt <= request.time || (lastOrderStatus == 'CANCELLED' && discountGrantedAt <= request.time + duration.value(2, 'h'))))) &&
+      return (data.get('lastOrderId', null) == null || (data.lastOrderId is string && data.lastOrderId.size() <= 128)) &&
+             (data.get('lastOrderStatus', null) == null || (data.lastOrderStatus is string && isValidOrderStatus(data.lastOrderStatus))) &&
+             (data.get('lastSpinAt', null) == null || (data.lastSpinAt is timestamp && data.lastSpinAt <= request.time)) &&
+             (data.get('spinCount', null) == null || (data.spinCount is int && data.spinCount >= 0 && data.spinCount <= 1000000)) &&
+             (data.get('lastFreeDrinkSpinCount', null) == null || (data.lastFreeDrinkSpinCount is int && data.lastFreeDrinkSpinCount >= 0 && data.lastFreeDrinkSpinCount <= 1000000)) &&
+             (data.get('discountGrantedAt', null) == null || (data.discountGrantedAt is timestamp && (data.discountGrantedAt <= request.time || (data.get('lastOrderStatus', null) == 'CANCELLED' && data.discountGrantedAt <= request.time + duration.value(2, 'h'))))) &&
              data.activeDiscountPercent is int && data.activeDiscountPercent >= 0 && data.activeDiscountPercent <= 100 &&
-             (referralDiscount == null || (referralDiscount is int && referralDiscount >= 0 && referralDiscount <= 100)) &&
+             (data.get('referralDiscountPercent', null) == null || (data.referralDiscountPercent is int && data.referralDiscountPercent >= 0 && data.referralDiscountPercent <= 100)) &&
              data.freeDrinkCredits is int && data.freeDrinkCredits >= 0 && data.freeDrinkCredits <= 100 &&
-             (referralCode == null || (referralCode is string && (referralCode == '' || isValidReferralCodeId(referralCode)))) &&
+             (data.get('referralCode', null) == null || (data.referralCode is string && (data.referralCode == '' || isValidReferralCodeId(data.referralCode)))) &&
              (data.get('referredByCode', null) == null || (data.referredByCode is string && data.referredByCode.size() <= 16)) &&
              (data.get('referredByUserId', null) == null || (data.referredByUserId is string && data.referredByUserId.size() <= 128)) &&
              (data.get('customFieldValues', null) == null || (data.customFieldValues is map && data.customFieldValues.size() <= 20)) &&
-             (createdAt == null || (createdAt is timestamp && createdAt <= request.time)) &&
+             (data.get('createdAt', null) == null || (data.createdAt is timestamp && data.createdAt <= request.time)) &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
     function isValidUser(data) {
-      let shopName = data.get('shopName', null);
-      let floor = data.get('floor', null);
-      let email = data.get('email', null);
-      let avatar = data.get('avatarImageUrl', null);
-      let fcm = data.get('fcmToken', null);
       return data.userId is string && isValidId(data.userId) &&
              data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 80 &&
              data.phone is string && data.phone.size() <= 24 &&
-             (shopName == null || (shopName is string && shopName.size() <= 80)) &&
-             (floor == null || (floor is string && floor.size() <= 40)) &&
-             (email == null || (email is string && email.size() <= 120)) &&
-             (avatar == null || (avatar is string && avatar.size() <= 350000)) &&
-             (fcm == null || (fcm is string && fcm.size() <= 512)) &&
+             (data.get('shopName', null) == null || (data.shopName is string && data.shopName.size() <= 80)) &&
+             (data.get('floor', null) == null || (data.floor is string && data.floor.size() <= 40)) &&
+             (data.get('email', null) == null || (data.email is string && data.email.size() <= 120)) &&
+             (data.get('avatarImageUrl', null) == null || (data.avatarImageUrl is string && data.avatarImageUrl.size() <= 350000)) &&
+             (data.get('fcmToken', null) == null || (data.fcmToken is string && data.fcmToken.size() <= 512)) &&
              data.balance is number && data.balance >= -1000000 && data.balance <= 1000000 &&
              data.outstandingDues is number && data.outstandingDues >= 0 && data.outstandingDues <= 1000000 &&
              data.accountStatus is string && isValidAccountStatus(data.accountStatus) &&
@@ -122,8 +108,8 @@ service cloud.firestore {
       return data.userId is string && isValidId(data.userId) &&
              data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 80 &&
              data.customerPhone is string && data.customerPhone.size() <= 24 &&
-             (!('shopName' in data) || (data.shopName is string && data.shopName.size() <= 80)) &&
-             (!('floor' in data) || (data.floor is string && data.floor.size() <= 40)) &&
+             (!('shopName' in data) || data.shopName == null || (data.shopName is string && data.shopName.size() <= 80)) &&
+             (!('floor' in data) || data.floor == null || (data.floor is string && data.floor.size() <= 40)) &&
              data.items is list && data.items.size() >= 1 && data.items.size() <= 30 && data.items[0] is map &&
              data.itemsSummary is string && data.itemsSummary.size() >= 1 && data.itemsSummary.size() <= 300 &&
              data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 1000000 &&
@@ -134,12 +120,12 @@ service cloud.firestore {
              data.paymentStatus is string && isValidPaymentStatus(data.paymentStatus) &&
              data.usedFreeDrink is bool &&
              data.statusNote is string && data.statusNote.size() <= 200 &&
-             (!('appliedWheelDiscountPercent' in data) || (data.appliedWheelDiscountPercent is int && data.appliedWheelDiscountPercent >= 0 && data.appliedWheelDiscountPercent <= 100)) &&
+             (!('appliedWheelDiscountPercent' in data) || data.appliedWheelDiscountPercent == null || (data.appliedWheelDiscountPercent is int && data.appliedWheelDiscountPercent >= 0 && data.appliedWheelDiscountPercent <= 100)) &&
              (!('appliedWheelDiscountGrantedAt' in data) || data.appliedWheelDiscountGrantedAt == null || data.appliedWheelDiscountGrantedAt is timestamp) &&
-             (!('appliedReferralDiscountPercent' in data) || (data.appliedReferralDiscountPercent is int && data.appliedReferralDiscountPercent >= 0 && data.appliedReferralDiscountPercent <= 100)) &&
-             (!('usedWheelFreeDrink' in data) || data.usedWheelFreeDrink is bool) &&
-             (!('usedLoyaltyFreeDrink' in data) || data.usedLoyaltyFreeDrink is bool) &&
-             (!('rewardsRestoredOnCancel' in data) || data.rewardsRestoredOnCancel is bool) &&
+             (!('appliedReferralDiscountPercent' in data) || data.appliedReferralDiscountPercent == null || (data.appliedReferralDiscountPercent is int && data.appliedReferralDiscountPercent >= 0 && data.appliedReferralDiscountPercent <= 100)) &&
+             (!('usedWheelFreeDrink' in data) || data.usedWheelFreeDrink == null || data.usedWheelFreeDrink is bool) &&
+             (!('usedLoyaltyFreeDrink' in data) || data.usedLoyaltyFreeDrink == null || data.usedLoyaltyFreeDrink is bool) &&
+             (!('rewardsRestoredOnCancel' in data) || data.rewardsRestoredOnCancel == null || data.rewardsRestoredOnCancel is bool) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -304,184 +290,244 @@ service cloud.firestore {
 
       allow update: if isValidId(userId) &&
                        isSignedIn() &&
-                       incoming().userId == existing().userId &&
-                       (!('createdAt' in existing()) || existing().createdAt == null || incoming().createdAt == existing().createdAt) &&
-                       isValidUser(incoming()) &&
-                       canUpdateUserWithDiff(userId);
+                       request.resource.data.userId == resource.data.userId &&
+                       (resource.data.get('createdAt', null) == null || request.resource.data.createdAt == resource.data.createdAt) &&
+                       request.resource.data.updatedAt is timestamp &&
+                       request.resource.data.updatedAt <= request.time &&
+                       canUpdateUserDoc(userId);
 
       allow delete: if isValidId(userId) && isAdmin();
     }
 
-    function isValidInviteeReferralDiscountGrant() {
-      let hasCfg = exists(/databases/$(database)/documents/CafeConfig/main);
-      let cfgData = hasCfg ? get(/databases/$(database)/documents/CafeConfig/main).data : {};
-      let cfgPctRaw = cfgData.get('referralDiscountPercent', 15);
-      let cfgPct = (cfgPctRaw is int) ? cfgPctRaw : 15;
-      let exRefRaw = existing().get('referralDiscountPercent', 0);
-      let exRefPct = (exRefRaw is int) ? exRefRaw : 0;
-      let referralEnabled = cfgData.get('referralEnabled', true) == true;
-      return referralEnabled &&
-             incoming().referralDiscountPercent is int &&
-             incoming().referralDiscountPercent >= 1 &&
-             incoming().referralDiscountPercent <= 50 &&
-             incoming().referralDiscountPercent == (exRefPct >= cfgPct ? exRefPct : cfgPct);
+    function isValidUserProfileFields(data) {
+      return data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 80 &&
+             data.phone is string && data.phone.size() <= 24 &&
+             (data.get('shopName', null) == null || (data.shopName is string && data.shopName.size() <= 80)) &&
+             (data.get('floor', null) == null || (data.floor is string && data.floor.size() <= 40)) &&
+             (data.get('email', null) == null || (data.email is string && data.email.size() <= 120)) &&
+             (data.get('avatarImageUrl', null) == null || (data.avatarImageUrl is string && data.avatarImageUrl.size() <= 350000)) &&
+             (data.get('fcmToken', null) == null || (data.fcmToken is string && data.fcmToken.size() <= 512)) &&
+             (data.get('customFieldValues', null) == null || (data.customFieldValues is map && data.customFieldValues.size() <= 20)) &&
+             (data.get('referralCode', null) == null || (data.referralCode is string && (data.referralCode == '' || isValidReferralCodeId(data.referralCode))));
     }
 
-    function canUpdateUserWithDiff(userId) {
-      let affected = incoming().diff(existing()).affectedKeys();
-      return (isAdmin() && affected.hasOnly([
-        'fullName', 'phone', 'shopName', 'floor', 'email', 'avatarImageUrl', 'fcmToken',
-        'balance', 'outstandingDues', 'accountStatus', 'totalOrders', 'completedOrders',
-        'recentOrderIds', 'lastOrderId', 'lastOrderStatus', 'lastSpinAt', 'spinCount',
-        'lastFreeDrinkSpinCount', 'discountGrantedAt', 'activeDiscountPercent', 'referralDiscountPercent', 'freeDrinkCredits',
-        'referralCode', 'referredByCode', 'referredByUserId', 'customFieldValues', 'updatedAt'
-      ])) ||
-      (isOwner(userId) && (
-        (
-          affected.hasOnly([
-            'fullName', 'phone', 'shopName', 'floor', 'email', 'avatarImageUrl', 'fcmToken',
-            'customFieldValues', 'referralCode', 'updatedAt'
-          ]) &&
-          (!('referralCode' in incoming()) || !('referralCode' in existing()) || existing().referralCode == null || existing().referralCode == '' || incoming().referralCode == existing().referralCode)
-        ) ||
-        (
-          (
-            affected.hasOnly(['referredByCode', 'referredByUserId', 'updatedAt']) ||
-            (
-              affected.hasOnly(['referredByCode', 'referredByUserId', 'referralDiscountPercent', 'updatedAt']) &&
-              isValidInviteeReferralDiscountGrant()
-            )
-          ) &&
-          (!('referredByUserId' in existing()) || existing().referredByUserId == null || existing().referredByUserId == '') &&
-          incoming().referredByUserId is string &&
-          incoming().referredByUserId.size() >= 1 &&
-          incoming().referredByUserId != userId &&
-          (
-            (
-              existsAfter(/databases/$(database)/documents/ReferralClaims/$(userId)) &&
-              getAfter(/databases/$(database)/documents/ReferralClaims/$(userId)).data.referrerUserId == incoming().referredByUserId
-            ) ||
-            (
-              exists(/databases/$(database)/documents/ReferralCodes/$(incoming().referredByCode)) &&
-              get(/databases/$(database)/documents/ReferralCodes/$(incoming().referredByCode)).data.ownerUserId == incoming().referredByUserId
-            )
-          )
-        ) ||
-        (
-          affected.hasOnly([
-            'recentOrderIds', 'lastOrderId', 'lastOrderStatus',
-            'activeDiscountPercent', 'referralDiscountPercent', 'freeDrinkCredits', 'updatedAt'
-          ]) &&
-          incoming().freeDrinkCredits <= existing().freeDrinkCredits &&
-          incoming().activeDiscountPercent <= existing().activeDiscountPercent &&
-          (!('referralDiscountPercent' in incoming()) ||
-            ((!('referralDiscountPercent' in existing()) || existing().referralDiscountPercent == null) && incoming().referralDiscountPercent == 0) ||
-            ('referralDiscountPercent' in existing() && existing().referralDiscountPercent is int && incoming().referralDiscountPercent <= existing().referralDiscountPercent))
-        ) ||
-        (
-          affected.hasOnly([
-            'lastSpinAt', 'spinCount', 'lastFreeDrinkSpinCount',
-            'discountGrantedAt', 'activeDiscountPercent', 'freeDrinkCredits', 'updatedAt'
-          ]) &&
-          (!('lastSpinAt' in existing()) || existing().lastSpinAt == null || request.time >= existing().lastSpinAt + duration.value(24, 'h')) &&
-          (incoming().activeDiscountPercent <= 50 || incoming().activeDiscountPercent == existing().activeDiscountPercent) &&
-          (
-            !('spinCount' in incoming()) ||
-            ((!('spinCount' in existing()) || existing().spinCount == null) && incoming().spinCount == 1) ||
-            ('spinCount' in existing() && existing().spinCount is int && incoming().spinCount == existing().spinCount + 1)
-          ) &&
-          (
-            incoming().freeDrinkCredits <= existing().freeDrinkCredits ||
-            (
-              incoming().freeDrinkCredits == existing().freeDrinkCredits + 1 &&
-              'spinCount' in incoming() &&
-              'lastFreeDrinkSpinCount' in incoming() &&
-              incoming().lastFreeDrinkSpinCount == incoming().spinCount &&
-              (
-                ((!('lastFreeDrinkSpinCount' in existing()) || existing().lastFreeDrinkSpinCount == null) && incoming().spinCount >= 10) ||
-                ('lastFreeDrinkSpinCount' in existing() && existing().lastFreeDrinkSpinCount is int && (incoming().spinCount - existing().lastFreeDrinkSpinCount) >= 10)
-              )
-            )
-          )
-        ) ||
-        (
-          affected.hasOnly([
-            'lastOrderId', 'lastOrderStatus',
-            'activeDiscountPercent', 'discountGrantedAt', 'referralDiscountPercent', 'freeDrinkCredits', 'updatedAt'
-          ]) &&
-          'lastOrderId' in incoming() &&
-          incoming().lastOrderId is string &&
-          incoming().lastOrderId.size() >= 1 &&
-          incoming().lastOrderId.size() <= 128 &&
-          incoming().lastOrderStatus == 'CANCELLED' &&
-          canRestoreUserRewardsFromCancelledOrder(userId)
-        )
-      )) ||
+    function isValidAdminUserUpdate(data) {
+      return data.balance is number &&
+             data.outstandingDues is number && data.outstandingDues >= 0 &&
+             data.accountStatus is string && isValidAccountStatus(data.accountStatus) &&
+             data.totalOrders is int && data.totalOrders >= 0 &&
+             data.completedOrders is int && data.completedOrders >= 0 &&
+             data.activeDiscountPercent is int && data.activeDiscountPercent >= 0 && data.activeDiscountPercent <= 100 &&
+             data.freeDrinkCredits is int && data.freeDrinkCredits >= 0 && data.freeDrinkCredits <= 100;
+    }
+
+    function canUpdateUserDoc(userId) {
+      return (isOwner(userId) && canOwnerUpdateUserDoc(userId)) ||
+             (isAdmin() && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+               'fullName', 'phone', 'shopName', 'floor', 'email', 'avatarImageUrl', 'fcmToken',
+               'balance', 'outstandingDues', 'accountStatus', 'totalOrders', 'completedOrders',
+               'recentOrderIds', 'lastOrderId', 'lastOrderStatus', 'lastSpinAt', 'spinCount',
+               'lastFreeDrinkSpinCount', 'discountGrantedAt', 'activeDiscountPercent', 'referralDiscountPercent', 'freeDrinkCredits',
+               'referralCode', 'referredByCode', 'referredByUserId', 'customFieldValues', 'updatedAt'
+             ]) && isValidAdminUserUpdate(request.resource.data)) ||
+             canReferrerUpdateUser(userId);
+    }
+
+    function canOwnerUpdateUserDoc(userId) {
+      return (
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'fullName', 'phone', 'shopName', 'floor', 'email', 'avatarImageUrl', 'fcmToken',
+          'customFieldValues', 'referralCode', 'updatedAt'
+        ]) &&
+        isValidUserProfileFields(request.resource.data) &&
+        (resource.data.get('referralCode', null) == null || resource.data.referralCode == '' || request.resource.data.get('referralCode', null) == resource.data.referralCode)
+      ) ||
       (
-        request.auth.uid != userId &&
+        request.resource.data.diff(resource.data).affectedKeys().hasAny(['referredByCode', 'referredByUserId']) &&
+        canOwnerLinkReferral(userId)
+      ) ||
+      (
+        request.resource.data.get('lastOrderStatus', null) == 'CANCELLED' &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'lastOrderId', 'lastOrderStatus',
+          'activeDiscountPercent', 'discountGrantedAt', 'referralDiscountPercent', 'freeDrinkCredits', 'updatedAt'
+        ]) &&
+        request.resource.data.get('lastOrderId', null) is string &&
+        request.resource.data.lastOrderId.size() >= 1 &&
+        request.resource.data.lastOrderId.size() <= 128 &&
+        request.resource.data.activeDiscountPercent is int &&
+        request.resource.data.activeDiscountPercent >= 0 &&
+        request.resource.data.activeDiscountPercent <= 100 &&
+        (request.resource.data.get('referralDiscountPercent', null) == null || (request.resource.data.referralDiscountPercent is int && request.resource.data.referralDiscountPercent >= 0 && request.resource.data.referralDiscountPercent <= 100)) &&
+        request.resource.data.freeDrinkCredits is int &&
+        request.resource.data.freeDrinkCredits >= 0 &&
+        request.resource.data.freeDrinkCredits <= 100 &&
+        (request.resource.data.get('discountGrantedAt', null) == null || (request.resource.data.discountGrantedAt is timestamp && request.resource.data.discountGrantedAt <= request.time + duration.value(2, 'h'))) &&
+        canRestoreUserRewardsFromCancelledOrder(userId)
+      ) ||
+      (
+        request.resource.data.get('lastOrderStatus', null) != 'CANCELLED' &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'recentOrderIds', 'lastOrderId', 'lastOrderStatus',
+          'activeDiscountPercent', 'referralDiscountPercent', 'freeDrinkCredits', 'updatedAt'
+        ]) &&
+        request.resource.data.recentOrderIds is list &&
+        request.resource.data.recentOrderIds.size() <= 20 &&
+        (request.resource.data.recentOrderIds.size() == 0 || request.resource.data.recentOrderIds[0] is string) &&
+        (request.resource.data.get('lastOrderId', null) == null || (request.resource.data.lastOrderId is string && request.resource.data.lastOrderId.size() <= 128)) &&
+        (request.resource.data.get('lastOrderStatus', null) == null || (request.resource.data.lastOrderStatus is string && isValidOrderStatus(request.resource.data.lastOrderStatus))) &&
+        request.resource.data.freeDrinkCredits is int &&
+        request.resource.data.freeDrinkCredits >= 0 &&
+        request.resource.data.freeDrinkCredits <= resource.data.freeDrinkCredits &&
+        request.resource.data.activeDiscountPercent is int &&
+        request.resource.data.activeDiscountPercent >= 0 &&
+        request.resource.data.activeDiscountPercent <= resource.data.activeDiscountPercent &&
+        (
+          request.resource.data.get('referralDiscountPercent', null) == null ||
+          (resource.data.get('referralDiscountPercent', null) == null && request.resource.data.referralDiscountPercent == 0) ||
+          (resource.data.get('referralDiscountPercent', null) is int &&
+           request.resource.data.referralDiscountPercent is int &&
+           request.resource.data.referralDiscountPercent >= 0 &&
+           request.resource.data.referralDiscountPercent <= resource.data.referralDiscountPercent)
+        )
+      ) ||
+      (
+        request.resource.data.diff(resource.data).affectedKeys().hasAny(['lastSpinAt', 'spinCount', 'lastFreeDrinkSpinCount']) &&
+        canOwnerClaimWheelSpin()
+      );
+    }
+
+    function isValidInviteeReferralDiscountGrant() {
+      return request.resource.data.referralDiscountPercent is int &&
+             request.resource.data.referralDiscountPercent >= 1 &&
+             request.resource.data.referralDiscountPercent <= 50 &&
+             (!exists(/databases/$(database)/documents/CafeConfig/main) || (
+               get(/databases/$(database)/documents/CafeConfig/main).data.get('referralEnabled', true) == true &&
+               (
+                 (resource.data.get('referralDiscountPercent', null) is int &&
+                  resource.data.referralDiscountPercent > 0 &&
+                  request.resource.data.referralDiscountPercent == resource.data.referralDiscountPercent) ||
+                 request.resource.data.referralDiscountPercent == get(/databases/$(database)/documents/CafeConfig/main).data.get('referralDiscountPercent', 15)
+               )
+             ));
+    }
+
+    function canOwnerLinkReferral(userId) {
+      return (
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['referredByCode', 'referredByUserId', 'updatedAt']) ||
+        (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['referredByCode', 'referredByUserId', 'referralDiscountPercent', 'updatedAt']) &&
+          isValidInviteeReferralDiscountGrant()
+        )
+      ) &&
+      (resource.data.get('referredByUserId', null) == null || resource.data.referredByUserId == '') &&
+      request.resource.data.get('referredByCode', null) is string &&
+      request.resource.data.referredByCode.size() <= 16 &&
+      request.resource.data.referredByUserId is string &&
+      request.resource.data.referredByUserId.size() >= 1 &&
+      request.resource.data.referredByUserId.size() <= 128 &&
+      request.resource.data.referredByUserId != userId &&
+      (
+        (
+          existsAfter(/databases/$(database)/documents/ReferralClaims/$(userId)) &&
+          getAfter(/databases/$(database)/documents/ReferralClaims/$(userId)).data.referrerUserId == request.resource.data.referredByUserId
+        ) ||
+        (
+          exists(/databases/$(database)/documents/ReferralCodes/$(request.resource.data.referredByCode)) &&
+          get(/databases/$(database)/documents/ReferralCodes/$(request.resource.data.referredByCode)).data.ownerUserId == request.resource.data.referredByUserId
+        )
+      );
+    }
+
+    function canOwnerClaimWheelSpin() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+        'lastSpinAt', 'spinCount', 'lastFreeDrinkSpinCount',
+        'discountGrantedAt', 'activeDiscountPercent', 'freeDrinkCredits', 'updatedAt'
+      ]) &&
+      (resource.data.get('lastSpinAt', null) == null || request.time >= resource.data.lastSpinAt + duration.value(24, 'h')) &&
+      (request.resource.data.get('lastSpinAt', null) == null || (request.resource.data.lastSpinAt is timestamp && request.resource.data.lastSpinAt <= request.time)) &&
+      (request.resource.data.get('discountGrantedAt', null) == null || (request.resource.data.discountGrantedAt is timestamp && request.resource.data.discountGrantedAt <= request.time)) &&
+      request.resource.data.activeDiscountPercent is int &&
+      request.resource.data.activeDiscountPercent >= 0 &&
+      (request.resource.data.activeDiscountPercent <= 50 || request.resource.data.activeDiscountPercent == resource.data.activeDiscountPercent) &&
+      (
+        !('spinCount' in request.resource.data) ||
+        (
+          request.resource.data.spinCount is int &&
+          request.resource.data.spinCount <= 1000000 &&
+          request.resource.data.spinCount == (resource.data.get('spinCount', null) is int ? resource.data.spinCount : 0) + 1
+        )
+      ) &&
+      request.resource.data.freeDrinkCredits is int &&
+      request.resource.data.freeDrinkCredits >= 0 &&
+      request.resource.data.freeDrinkCredits <= 100 &&
+      (
+        request.resource.data.freeDrinkCredits <= resource.data.freeDrinkCredits ||
+        (
+          request.resource.data.freeDrinkCredits == resource.data.freeDrinkCredits + 1 &&
+          'spinCount' in request.resource.data &&
+          request.resource.data.get('lastFreeDrinkSpinCount', null) == request.resource.data.spinCount &&
+          (request.resource.data.spinCount - (resource.data.get('lastFreeDrinkSpinCount', null) is int ? resource.data.lastFreeDrinkSpinCount : 0)) >= 10
+        )
+      );
+    }
+
+    function canReferrerUpdateUser(userId) {
+      return request.auth.uid != userId &&
+        request.resource.data.diff(resource.data).affectedKeys().hasAny(['freeDrinkCredits', 'referralDiscountPercent']) &&
         !exists(/databases/$(database)/documents/ReferralClaims/$(request.auth.uid)) &&
         existsAfter(/databases/$(database)/documents/ReferralClaims/$(request.auth.uid)) &&
         getAfter(/databases/$(database)/documents/ReferralClaims/$(request.auth.uid)).data.referrerUserId == userId &&
         (
           (
-            affected.hasOnly(['freeDrinkCredits', 'updatedAt']) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['freeDrinkCredits', 'updatedAt']) &&
             getAfter(/databases/$(database)/documents/ReferralClaims/$(request.auth.uid)).data.rewardType == 'FREE_DRINK' &&
-            incoming().freeDrinkCredits == existing().freeDrinkCredits + 1
+            request.resource.data.freeDrinkCredits is int &&
+            request.resource.data.freeDrinkCredits <= 100 &&
+            request.resource.data.freeDrinkCredits == resource.data.freeDrinkCredits + 1
           ) ||
           (
-            affected.hasOnly(['referralDiscountPercent', 'updatedAt']) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['referralDiscountPercent', 'updatedAt']) &&
             getAfter(/databases/$(database)/documents/ReferralClaims/$(request.auth.uid)).data.rewardType == 'DISCOUNT' &&
-            incoming().referralDiscountPercent >= 1 &&
-            incoming().referralDiscountPercent <= 50
+            request.resource.data.referralDiscountPercent is int &&
+            request.resource.data.referralDiscountPercent >= 1 &&
+            request.resource.data.referralDiscountPercent <= 50
           )
-        )
-      );
+        );
     }
 
     function canRestoreUserRewardsFromCancelledOrder(userId) {
-      let orderId = incoming().lastOrderId;
-      let ordBefore = get(/databases/$(database)/documents/Orders/$(orderId)).data;
-      let ordAfter = getAfter(/databases/$(database)/documents/Orders/$(orderId)).data;
-      let inRef = incoming().get('referralDiscountPercent', null);
-      let exRef = existing().get('referralDiscountPercent', null);
-      let ordRef = ordBefore.get('appliedReferralDiscountPercent', 0);
-      let inGranted = incoming().get('discountGrantedAt', null);
-      let exGranted = existing().get('discountGrantedAt', null);
-      return exists(/databases/$(database)/documents/Orders/$(orderId)) &&
-             existsAfter(/databases/$(database)/documents/Orders/$(orderId)) &&
-             ordBefore.userId == userId &&
-             ordBefore.status == 'PENDING' &&
-             ordBefore.get('rewardsRestoredOnCancel', false) == false &&
-             ordAfter.userId == userId &&
-             ordAfter.status == 'CANCELLED' &&
-             ordAfter.rewardsRestoredOnCancel == true &&
+      return exists(/databases/$(database)/documents/Orders/$(request.resource.data.lastOrderId)) &&
+             existsAfter(/databases/$(database)/documents/Orders/$(request.resource.data.lastOrderId)) &&
+             get(/databases/$(database)/documents/Orders/$(request.resource.data.lastOrderId)).data.userId == userId &&
+             get(/databases/$(database)/documents/Orders/$(request.resource.data.lastOrderId)).data.status == 'PENDING' &&
+             get(/databases/$(database)/documents/Orders/$(request.resource.data.lastOrderId)).data.get('rewardsRestoredOnCancel', false) != true &&
+             getAfter(/databases/$(database)/documents/Orders/$(request.resource.data.lastOrderId)).data.status == 'CANCELLED' &&
+             getAfter(/databases/$(database)/documents/Orders/$(request.resource.data.lastOrderId)).data.rewardsRestoredOnCancel == true &&
              (
                (
-                 incoming().activeDiscountPercent == existing().activeDiscountPercent &&
-                 inGranted == exGranted
-               ) ||
-               (
-                 ordBefore.get('appliedWheelDiscountPercent', 0) is int &&
-                 ordBefore.get('appliedWheelDiscountPercent', 0) > 0 &&
-                 ordBefore.get('appliedWheelDiscountGrantedAt', null) is timestamp &&
-                 incoming().activeDiscountPercent == ordBefore.appliedWheelDiscountPercent &&
-                 inGranted == ordBefore.appliedWheelDiscountGrantedAt
+                 request.resource.data.activeDiscountPercent == resource.data.activeDiscountPercent &&
+                 request.resource.data.get('discountGrantedAt', null) == resource.data.get('discountGrantedAt', null)
+               ) || (
+                 request.resource.data.activeDiscountPercent > 0 &&
+                 request.resource.data.activeDiscountPercent == get(/databases/$(database)/documents/Orders/$(request.resource.data.lastOrderId)).data.get('appliedWheelDiscountPercent', 0) &&
+                 request.resource.data.get('discountGrantedAt', null) is timestamp &&
+                 request.resource.data.get('discountGrantedAt', null) == get(/databases/$(database)/documents/Orders/$(request.resource.data.lastOrderId)).data.get('appliedWheelDiscountGrantedAt', null)
                )
              ) &&
              (
-               inRef == exRef ||
-               (
-                 ordRef is int &&
-                 ordRef > 0 &&
-                 inRef == ordRef &&
-                 (exRef == null || (exRef is int && ordRef >= exRef))
+               request.resource.data.get('referralDiscountPercent', null) == resource.data.get('referralDiscountPercent', null) || (
+                 request.resource.data.get('referralDiscountPercent', 0) is int &&
+                 request.resource.data.referralDiscountPercent > 0 &&
+                 (resource.data.get('referralDiscountPercent', null) == null ||
+                   (resource.data.referralDiscountPercent is int && request.resource.data.referralDiscountPercent >= resource.data.referralDiscountPercent)) &&
+                 request.resource.data.referralDiscountPercent == get(/databases/$(database)/documents/Orders/$(request.resource.data.lastOrderId)).data.get('appliedReferralDiscountPercent', 0)
                )
              ) &&
              (
-               incoming().freeDrinkCredits == existing().freeDrinkCredits ||
-               (
-                 ordBefore.get('usedWheelFreeDrink', false) == true &&
-                 incoming().freeDrinkCredits == existing().freeDrinkCredits + 1
+               request.resource.data.freeDrinkCredits == resource.data.freeDrinkCredits || (
+                 request.resource.data.freeDrinkCredits == resource.data.freeDrinkCredits + 1 &&
+                 get(/databases/$(database)/documents/Orders/$(request.resource.data.lastOrderId)).data.get('usedWheelFreeDrink', false) == true
                )
              );
     }
@@ -526,7 +572,7 @@ service cloud.firestore {
                            (
                              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) ||
                              (
-                               (!('rewardsRestoredOnCancel' in existing()) || existing().rewardsRestoredOnCancel == false) &&
+                               (!('rewardsRestoredOnCancel' in existing()) || existing().rewardsRestoredOnCancel == null || existing().rewardsRestoredOnCancel == false) &&
                                incoming().rewardsRestoredOnCancel == true &&
                                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'rewardsRestoredOnCancel', 'updatedAt'])
                              )
@@ -629,23 +675,18 @@ service cloud.firestore {
     }
 
     function canRestoreLoyaltyCouponFromCancelledOrder(userId) {
-      let userAfter = getAfter(/databases/$(database)/documents/Users/$(userId)).data;
-      let orderId = userAfter.lastOrderId;
-      let ordBefore = get(/databases/$(database)/documents/Orders/$(orderId)).data;
-      let ordAfter = getAfter(/databases/$(database)/documents/Orders/$(orderId)).data;
       return existsAfter(/databases/$(database)/documents/Users/$(userId)) &&
-             'lastOrderId' in userAfter &&
-             orderId is string &&
-             orderId.size() >= 1 &&
-             orderId.size() <= 128 &&
-             exists(/databases/$(database)/documents/Orders/$(orderId)) &&
-             existsAfter(/databases/$(database)/documents/Orders/$(orderId)) &&
-             ordBefore.userId == userId &&
-             ordBefore.status == 'PENDING' &&
-             (!('rewardsRestoredOnCancel' in ordBefore) || ordBefore.rewardsRestoredOnCancel == false) &&
-             ordBefore.usedLoyaltyFreeDrink == true &&
-             ordAfter.status == 'CANCELLED' &&
-             ordAfter.rewardsRestoredOnCancel == true;
+             getAfter(/databases/$(database)/documents/Users/$(userId)).data.get('lastOrderId', null) is string &&
+             getAfter(/databases/$(database)/documents/Users/$(userId)).data.lastOrderId.size() >= 1 &&
+             getAfter(/databases/$(database)/documents/Users/$(userId)).data.lastOrderId.size() <= 128 &&
+             exists(/databases/$(database)/documents/Orders/$(getAfter(/databases/$(database)/documents/Users/$(userId)).data.lastOrderId)) &&
+             existsAfter(/databases/$(database)/documents/Orders/$(getAfter(/databases/$(database)/documents/Users/$(userId)).data.lastOrderId)) &&
+             get(/databases/$(database)/documents/Orders/$(getAfter(/databases/$(database)/documents/Users/$(userId)).data.lastOrderId)).data.userId == userId &&
+             get(/databases/$(database)/documents/Orders/$(getAfter(/databases/$(database)/documents/Users/$(userId)).data.lastOrderId)).data.status == 'PENDING' &&
+             get(/databases/$(database)/documents/Orders/$(getAfter(/databases/$(database)/documents/Users/$(userId)).data.lastOrderId)).data.get('rewardsRestoredOnCancel', false) != true &&
+             get(/databases/$(database)/documents/Orders/$(getAfter(/databases/$(database)/documents/Users/$(userId)).data.lastOrderId)).data.get('usedLoyaltyFreeDrink', false) == true &&
+             getAfter(/databases/$(database)/documents/Orders/$(getAfter(/databases/$(database)/documents/Users/$(userId)).data.lastOrderId)).data.status == 'CANCELLED' &&
+             getAfter(/databases/$(database)/documents/Orders/$(getAfter(/databases/$(database)/documents/Users/$(userId)).data.lastOrderId)).data.rewardsRestoredOnCancel == true;
     }
 
     // 6. CafeConfig (global live customization, start screen branding, about text & open/closed toggle)

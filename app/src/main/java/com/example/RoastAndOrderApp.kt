@@ -18,7 +18,6 @@ import com.example.data.MenuItem
 import com.example.data.MenuItemsCache
 import com.example.data.MenuLayoutMode
 import com.example.notifications.CafeNotificationHelper
-import com.example.ui.components.DataUriByteCache
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
@@ -56,7 +55,8 @@ class RoastAndOrderApp : Application(), ImageLoaderFactory {
     appScope.launch {
       val snapshot = buildStartupSnapshot(applicationContext, authOverride = null)
       startupDeferred.complete(snapshot)
-      prewarmVisualsAndSecondaryFonts(applicationContext, snapshot.cachedConfig, snapshot.cachedMenuItems)
+      delay(2200L)
+      runCatching { applicationContext.imageLoader }
     }
   }
 
@@ -143,31 +143,6 @@ class RoastAndOrderApp : Application(), ImageLoaderFactory {
         initialFavorites = uid?.let { favCache.load(it) } ?: emptySet(),
         initialMenuLayoutMode = uid?.let { favCache.loadMenuLayoutMode(it) } ?: MenuLayoutMode.GRID,
       )
-    }
-
-    private fun prewarmVisualsAndSecondaryFonts(
-      appCtx: Context,
-      config: CafeConfig,
-      menuItems: List<MenuItem>,
-    ) {
-      CoroutineScope(Dispatchers.Default).launch {
-        delay(600L)
-        runCatching { appCtx.imageLoader }
-        val keys = buildList {
-          add(config.bannerImageKey)
-          add(config.startHeroImageKey)
-          add(config.signatureImageKey)
-          config.promoAds.forEach { if (it.active) add(it.imageUrl) }
-          config.menuCategories.forEach { if (it.active) add(it.imageUrl) }
-          menuItems.take(12).forEach { add(it.imageUrl) }
-        }
-        DataUriByteCache.prewarmDataUris(keys)
-        runCatching {
-          ResourcesCompat.getFont(appCtx, R.font.cairo)
-          ResourcesCompat.getFont(appCtx, R.font.plus_jakarta_sans)
-          ResourcesCompat.getFont(appCtx, R.font.playfair_display)
-        }
-      }
     }
   }
 }

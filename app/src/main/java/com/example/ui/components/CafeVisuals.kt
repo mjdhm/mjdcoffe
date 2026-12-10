@@ -48,15 +48,24 @@ import com.example.ui.theme.CrimsonClosed
 import com.example.ui.theme.ForestOpen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 
 object DataUriByteCache {
-  private val cache = LruCache<String, ByteArray>(72)
+  private const val MAX_CACHE_KB = 8 * 1024
+  private val cache =
+    object : LruCache<String, ByteArray>(MAX_CACHE_KB) {
+      override fun sizeOf(key: String, value: ByteArray): Int =
+        (value.size / 1024).coerceAtLeast(1)
+    }
 
   fun keyFor(dataUri: String): String {
     val len = dataUri.length
     val headHash = dataUri.take(96).hashCode()
+    val midStart = (len / 2 - 24).coerceAtLeast(0)
+    val midEnd = (midStart + 48).coerceAtMost(len)
+    val midHash = if (midEnd > midStart) dataUri.substring(midStart, midEnd).hashCode() else 0
     val tailHash = dataUri.takeLast(64).hashCode()
-    return "d_${len}_${dataUri.hashCode()}_${headHash}_${tailHash}"
+    return "d_${len}_${headHash}_${midHash}_${tailHash}"
   }
 
   fun get(dataUri: String): ByteArray? = synchronized(cache) { cache.get(keyFor(dataUri)) }
@@ -76,13 +85,18 @@ object DataUriByteCache {
     return decoded
   }
 
-  fun prewarmDataUris(keys: Collection<String>) {
-    keys.asSequence()
-      .map { it.trim() }
-      .filter { it.startsWith("data:image/") }
-      .distinct()
-      .take(60)
-      .forEach { decodeAndPut(it) }
+  suspend fun prewarmDataUris(keys: Collection<String>) {
+    val targets =
+      keys.asSequence()
+        .map { it.trim() }
+        .filter { it.startsWith("data:image/") }
+        .distinct()
+        .take(16)
+        .toList()
+    for (key in targets) {
+      decodeAndPut(key)
+      yield()
+    }
   }
 }
 

@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AccountStatus
+import com.example.data.ActiveOrderSelector
 import com.example.data.AdminEmail
 import com.example.data.CachedCustomerRegistration
 import com.example.data.CafeConfig
@@ -188,8 +189,20 @@ class CafeViewModel(
 
   val activeOrderState: StateFlow<UiState<CafeOrder?>> =
     if (!isAdminUser) {
-      repository.observeActiveOrder(currentUserId)
-        .toUiStateFlow(errorFallback = "تعذر متابعة الطلب النشط مباشرة")
+      customerOrdersState
+        .map { state ->
+          when (state) {
+            is UiState.Success -> UiState.Success(ActiveOrderSelector.selectMostRecentActive(state.data))
+            is UiState.Error -> UiState.Error(state.message)
+            is UiState.Loading -> UiState.Loading
+          }
+        }
+        .distinctUntilChanged()
+        .stateIn(
+          scope = viewModelScope,
+          started = SharingStarted.WhileSubscribed(stopTimeoutMillis = 0L, replayExpirationMillis = 0L),
+          initialValue = UiState.Success(null),
+        )
     } else {
       MutableStateFlow(UiState.Success(null))
     }
@@ -303,7 +316,6 @@ class CafeViewModel(
   init {
     viewModelScope.launch(Dispatchers.IO) {
       profileCache.setCachedAdmin(currentUserId, isAdminUser)
-      CafeNotificationHelper.startAdminListenerServiceIfEligible(appContext, isAdminUser)
       val cachedForUid = initialCachedRegistration ?: profileCache.getForUid(currentUserId)
       val lastSaved = initialLastSavedRegistration ?: profileCache.getLastSaved()
       _cachedRegistration.value = cachedForUid
@@ -326,22 +338,22 @@ class CafeViewModel(
         floor = cachedForUid?.floor.orEmpty(),
         customFieldValues = cachedForUid?.customFieldValues ?: emptyMap(),
       )
-      delay(1500L)
+      delay(2500L)
       CafeNotificationHelper.scheduleBackgroundSync(appContext)
       if (isAdminUser) {
         repository.seedDefaultCafeDataIfEmpty()
       }
     }
     viewModelScope.launch(Dispatchers.Default) {
-      delay(500L)
+      delay(2500L)
       val initialKeys =
         buildList {
           add(initialCafeConfig.bannerImageKey)
           add(initialCafeConfig.signatureImageKey)
           add(initialCafeConfig.startHeroImageKey)
-          initialCafeConfig.promoAds.forEach { add(it.imageUrl) }
-          initialCafeConfig.menuCategories.forEach { add(it.imageUrl) }
-          initialMenuItems.forEach { add(it.imageUrl) }
+          initialCafeConfig.promoAds.forEach { if (it.active) add(it.imageUrl) }
+          initialCafeConfig.menuCategories.forEach { if (it.active) add(it.imageUrl) }
+          initialMenuItems.take(10).forEach { add(it.imageUrl) }
         }
       if (initialKeys.isNotEmpty()) {
         com.example.ui.components.DataUriByteCache.prewarmDataUris(initialKeys)
@@ -427,7 +439,7 @@ class CafeViewModel(
       }
     }
     viewModelScope.launch(Dispatchers.IO) {
-      delay(1500L)
+      delay(2800L)
       CafeFcmManager.syncFcmRegistration(
         repository = repository,
         isAdminUser = isAdminUser,

@@ -59,24 +59,32 @@ internal object SimpleJson {
 
   private fun StringBuilder.appendQuoted(str: String) {
     append('"')
-    for (ch in str) {
-      when (ch) {
-        '"' -> append("\\\"")
-        '\\' -> append("\\\\")
-        '\b' -> append("\\b")
-        '\u000C' -> append("\\f")
-        '\n' -> append("\\n")
-        '\r' -> append("\\r")
-        '\t' -> append("\\t")
-        else -> {
-          if (ch.code < 0x20) {
+    var chunkStart = 0
+    val len = str.length
+    for (i in 0 until len) {
+      val ch = str[i]
+      if (ch == '"' || ch == '\\' || ch.code < 0x20) {
+        if (i > chunkStart) {
+          append(str, chunkStart, i)
+        }
+        when (ch) {
+          '"' -> append("\\\"")
+          '\\' -> append("\\\\")
+          '\b' -> append("\\b")
+          '\u000C' -> append("\\f")
+          '\n' -> append("\\n")
+          '\r' -> append("\\r")
+          '\t' -> append("\\t")
+          else -> {
             append("\\u")
             append(ch.code.toString(16).padStart(4, '0'))
-          } else {
-            append(ch)
           }
         }
+        chunkStart = i + 1
       }
+    }
+    if (chunkStart < len) {
+      append(str, chunkStart, len)
     }
     append('"')
   }
@@ -161,13 +169,32 @@ internal object SimpleJson {
 
     private fun parseString(): String {
       idx++ // '"'
+      val len = src.length
+      val firstQuoteOrEscape = run {
+        var p = idx
+        while (p < len) {
+          val c = src[p]
+          if (c == '"' || c == '\\') break
+          p++
+        }
+        p
+      }
+      if (firstQuoteOrEscape < len && src[firstQuoteOrEscape] == '"') {
+        val fast = src.substring(idx, firstQuoteOrEscape)
+        idx = firstQuoteOrEscape + 1
+        return fast
+      }
       val sb = StringBuilder()
-      while (idx < src.length) {
+      if (firstQuoteOrEscape > idx) {
+        sb.append(src, idx, firstQuoteOrEscape)
+        idx = firstQuoteOrEscape
+      }
+      while (idx < len) {
         val ch = src[idx++]
         when (ch) {
           '"' -> return sb.toString()
           '\\' -> {
-            if (idx >= src.length) error("Unterminated escape")
+            if (idx >= len) error("Unterminated escape")
             when (val esc = src[idx++]) {
               '"' -> sb.append('"')
               '\\' -> sb.append('\\')
@@ -178,7 +205,7 @@ internal object SimpleJson {
               'r' -> sb.append('\r')
               't' -> sb.append('\t')
               'u' -> {
-                if (idx + 4 > src.length) error("Invalid unicode escape")
+                if (idx + 4 > len) error("Invalid unicode escape")
                 val code = src.substring(idx, idx + 4).toInt(16)
                 sb.append(code.toChar())
                 idx += 4

@@ -33,7 +33,7 @@ object DrinkCustomizationLogic {
   val drinkSugarLevels = listOf("بدون سكر", "سكر خفيف", "سكر وسط", "سكر زيادة")
   val pastryOptions = listOf("عادي", "ساخن", "صوص إضافي")
 
-  const val DEFAULT_SUGAR = "سكر وسط"
+  const val DEFAULT_SUGAR = ""
   const val DEFAULT_PASTRY_OPTION = "عادي"
 
   fun isDoubleSize(customizationSummary: String): Boolean {

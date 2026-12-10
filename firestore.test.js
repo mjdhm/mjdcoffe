@@ -1625,5 +1625,104 @@ test("Customer cancelling PENDING order tolerates minor clock skew in restored d
   await assertSucceeds(cancelBatch.commit());
 });
 
+test("Customer cancelling PENDING order succeeds on fully populated Users document within expression quota", async () => {
+  const uid = "igz56bRzSqTerSl9USTCHeE0Gsx2";
+  const orderId = "0aJhfwVj83IoGYmTWmAg";
+  const userDb = testEnv.authenticatedContext(uid, {
+    email: "keko543215@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const grantedAt = pastDate(3600000);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("Users").doc(uid).set({
+      userId: uid,
+      fullName: "أحمد",
+      phone: "0999111222",
+      shopName: "محل النور",
+      floor: "2",
+      email: "keko543215@gmail.com",
+      avatarImageUrl: "",
+      fcmToken: "tok_123",
+      balance: 0,
+      outstandingDues: 500,
+      accountStatus: "HAS_DUES",
+      totalOrders: 5,
+      completedOrders: 4,
+      recentOrderIds: [orderId],
+      lastOrderId: orderId,
+      lastOrderStatus: "PENDING",
+      lastSpinAt: grantedAt,
+      spinCount: 3,
+      lastFreeDrinkSpinCount: 0,
+      discountGrantedAt: grantedAt,
+      activeDiscountPercent: 0,
+      referralDiscountPercent: 0,
+      freeDrinkCredits: 0,
+      referralCode: "RO-KEKO12",
+      referredByCode: "",
+      referredByUserId: "",
+      customFieldValues: {},
+      createdAt: pastDate(100000),
+      updatedAt: pastDate(5000),
+    });
+    await db.collection("LoyaltyCoupons").doc(uid).set(
+      validLoyaltyPayload(uid, {
+        stampsCount: 10,
+        freeDrinksAvailable: 0,
+        totalRedeemed: 1,
+      })
+    );
+    await db.collection("Orders").doc(orderId).set({
+      userId: uid,
+      customerName: "أحمد",
+      customerPhone: "0999111222",
+      shopName: "محل النور",
+      floor: "2",
+      items: [{ menuItemId: "m1", name: "قهوة", unitPrice: 100, quantity: 1 }],
+      itemsSummary: "1x قهوة",
+      subtotal: 100,
+      discountAmount: 100,
+      totalAmount: 0,
+      note: "",
+      status: "PENDING",
+      paymentStatus: "ON_TAB",
+      usedFreeDrink: true,
+      statusNote: "",
+      appliedWheelDiscountPercent: 20,
+      appliedWheelDiscountGrantedAt: grantedAt,
+      appliedReferralDiscountPercent: 10,
+      usedWheelFreeDrink: true,
+      usedLoyaltyFreeDrink: true,
+      rewardsRestoredOnCancel: false,
+      createdAt: pastDate(5000),
+      updatedAt: pastDate(5000),
+    });
+  });
+
+  const batch = userDb.batch();
+  batch.update(userDb.collection("Orders").doc(orderId), {
+    status: "CANCELLED",
+    rewardsRestoredOnCancel: true,
+    updatedAt: pastDate(100),
+  });
+  batch.update(userDb.collection("Users").doc(uid), {
+    lastOrderId: orderId,
+    lastOrderStatus: "CANCELLED",
+    activeDiscountPercent: 20,
+    discountGrantedAt: grantedAt,
+    referralDiscountPercent: 10,
+    freeDrinkCredits: 1,
+    updatedAt: pastDate(100),
+  });
+  batch.update(userDb.collection("LoyaltyCoupons").doc(uid), {
+    freeDrinksAvailable: 1,
+    totalRedeemed: 0,
+    updatedAt: pastDate(100),
+  });
+  await assertSucceeds(batch.commit());
+});
+
 
 

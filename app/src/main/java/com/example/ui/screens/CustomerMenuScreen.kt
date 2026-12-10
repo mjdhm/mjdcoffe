@@ -706,9 +706,9 @@ fun CategoryRectangleCard(
           style = MaterialTheme.typography.titleSmall.copy(
             fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Bold,
             shadow = Shadow(
-              color = Color.Black.copy(alpha = 0.9f),
-              offset = Offset(0f, 2f),
-              blurRadius = 4f,
+              color = Color.Black.copy(alpha = 0.85f),
+              offset = Offset(0f, 1.5f),
+              blurRadius = 0f,
             )
           ),
           color = Color.White,
@@ -771,7 +771,7 @@ private fun WidePromoAdsSection(
     HorizontalPager(
       state = pagerState,
       pageSpacing = 12.dp,
-      beyondViewportPageCount = 1,
+      beyondViewportPageCount = 0,
       modifier = Modifier.fillMaxWidth(),
     ) { page ->
       val ad = ads.getOrNull(page) ?: return@HorizontalPager

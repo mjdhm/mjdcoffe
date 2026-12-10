@@ -65,6 +65,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -171,6 +172,14 @@ class MainActivity : ComponentActivity() {
   }
 }
 
+private data class ResolvedUserSessionCache(
+  val cachedReg: CachedCustomerRegistration?,
+  val lastSaved: CachedCustomerRegistration?,
+  val isCachedAdmin: Boolean,
+  val favorites: Set<String>,
+  val layoutMode: MenuLayoutMode,
+)
+
 @Composable
 fun AppNavigation(
   auth: FirebaseAuth? = null,
@@ -249,56 +258,70 @@ fun AppNavigation(
       }
     }
   } else {
-    val sessionProfileCache = remember(context) { CustomerProfileCache(context) }
-    val sessionFavoritesCache = remember(context) { FavoriteDrinksCache(context) }
     val isColdStartSameUser = authSessionNonce == 0 && user.uid == snapshot.initialUser?.uid
-    val sessionCachedReg =
-      remember(user.uid, authSessionNonce) {
-        if (isColdStartSameUser) {
-          snapshot.cachedForUid?.takeIf { it.userId == user.uid }
-        } else {
-          sessionProfileCache.getForUid(user.uid)
+    val resolvedSession by
+      produceState<ResolvedUserSessionCache?>(
+        initialValue =
+          if (isColdStartSameUser) {
+            ResolvedUserSessionCache(
+              cachedReg = snapshot.cachedForUid?.takeIf { it.userId == user.uid },
+              lastSaved = snapshot.lastSavedRegistration,
+              isCachedAdmin = snapshot.initialCachedAdmin,
+              favorites = snapshot.initialFavorites,
+              layoutMode = snapshot.initialMenuLayoutMode,
+            )
+          } else {
+            null
+          },
+        key1 = user.uid,
+        key2 = authSessionNonce,
+      ) {
+        if (!isColdStartSameUser) {
+          value =
+            withContext(Dispatchers.IO) {
+              val profCache = CustomerProfileCache(context)
+              val favCache = FavoriteDrinksCache(context)
+              ResolvedUserSessionCache(
+                cachedReg = profCache.getForUid(user.uid),
+                lastSaved = profCache.getLastSaved(),
+                isCachedAdmin = profCache.isCachedAdmin(user.uid),
+                favorites = favCache.load(user.uid),
+                layoutMode = favCache.loadMenuLayoutMode(user.uid),
+              )
+            }
         }
       }
-    val sessionLastSaved =
-      remember(user.uid, authSessionNonce) {
-        if (isColdStartSameUser) snapshot.lastSavedRegistration
-        else sessionProfileCache.getLastSaved()
-      }
-    val sessionCachedAdmin =
-      remember(user.uid, authSessionNonce) {
-        if (isColdStartSameUser) snapshot.initialCachedAdmin
-        else sessionProfileCache.isCachedAdmin(user.uid)
-      }
-    val sessionFavorites =
-      remember(user.uid, authSessionNonce) {
-        if (isColdStartSameUser) snapshot.initialFavorites
-        else sessionFavoritesCache.load(user.uid)
-      }
-    val sessionLayoutMode =
-      remember(user.uid, authSessionNonce) {
-        if (isColdStartSameUser) snapshot.initialMenuLayoutMode
-        else sessionFavoritesCache.loadMenuLayoutMode(user.uid)
-      }
 
-    key(user.uid, authSessionNonce) {
-      AuthenticatedCafeApp(
-        user = user,
-        sessionNonce = authSessionNonce,
-        firestore = activeDb,
-        firebaseAuth = activeAuth,
-        initialCafeConfig = snapshot.cachedConfig,
-        initialMenuItems = snapshot.cachedMenuItems,
-        initialCachedRegistration = sessionCachedReg,
-        initialLastSavedRegistration = sessionLastSaved,
-        initialCachedAdmin = sessionCachedAdmin,
-        initialFavorites = sessionFavorites,
-        initialMenuLayoutMode = sessionLayoutMode,
-        pendingOrderId = pendingOrderId,
-        pendingAdminAlert = pendingAdminAlert,
-        onDeepLinkHandled = onDeepLinkHandled,
-        onSignOut = initiateSignOut,
-      )
+    val loadedSession = resolvedSession
+    if (loadedSession == null) {
+      RoastAndOrderTheme(cafeConfig = snapshot.cachedConfig) {
+        Box(
+          modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
+          contentAlignment = Alignment.Center,
+        ) {
+          CircularProgressIndicator()
+        }
+      }
+    } else {
+      key(user.uid, authSessionNonce) {
+        AuthenticatedCafeApp(
+          user = user,
+          sessionNonce = authSessionNonce,
+          firestore = activeDb,
+          firebaseAuth = activeAuth,
+          initialCafeConfig = snapshot.cachedConfig,
+          initialMenuItems = snapshot.cachedMenuItems,
+          initialCachedRegistration = loadedSession.cachedReg,
+          initialLastSavedRegistration = loadedSession.lastSaved,
+          initialCachedAdmin = loadedSession.isCachedAdmin,
+          initialFavorites = loadedSession.favorites,
+          initialMenuLayoutMode = loadedSession.layoutMode,
+          pendingOrderId = pendingOrderId,
+          pendingAdminAlert = pendingAdminAlert,
+          onDeepLinkHandled = onDeepLinkHandled,
+          onSignOut = initiateSignOut,
+        )
+      }
     }
   }
 }
@@ -518,6 +541,7 @@ private fun AuthenticatedCafeShell(
   }
 
   LaunchedEffect(isAdmin, context) {
+    delay(450L)
     notifStatus =
       withContext(Dispatchers.IO) {
         CafeNotificationHelper.getNotificationStatus(context, isAdminUser = isAdmin)
@@ -525,8 +549,13 @@ private fun AuthenticatedCafeShell(
   }
 
   DisposableEffect(lifecycleOwner, context, isAdmin) {
+    var skippedInitialResume = false
     val observer = LifecycleEventObserver { _, event ->
       if (event == Lifecycle.Event.ON_RESUME) {
+        if (!skippedInitialResume) {
+          skippedInitialResume = true
+          return@LifecycleEventObserver
+        }
         scope.launch(Dispatchers.IO) {
           val updated = CafeNotificationHelper.getNotificationStatus(context, isAdminUser = isAdmin)
           withContext(Dispatchers.Main.immediate) {
@@ -573,6 +602,9 @@ private fun AuthenticatedCafeShell(
     }
 
   LaunchedEffect(user.uid, isAdmin) {
+    // Allow MainActivity's initial window sync transaction to settle before launching dialogs or services.
+    withFrameNanos { }
+    delay(1300L)
     val needsRuntimePrompt =
       withContext(Dispatchers.IO) {
         if (!isAdmin) {
@@ -586,11 +618,10 @@ private fun AuthenticatedCafeShell(
         notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
       }
     } else {
-      delay(400L)
       withContext(Dispatchers.IO) {
         CafeNotificationHelper.startAdminListenerServiceIfEligible(context, isAdminUser = isAdmin)
       }
-      delay(1200L)
+      delay(900L)
       withContext(Dispatchers.IO) {
         CafeNotificationHelper.scheduleBackgroundSync(context)
       }

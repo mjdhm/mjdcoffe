@@ -221,7 +221,7 @@ fun DrinkCustomizationSheet(
               val isSelected = selectedSugar == sugar
               FilterChip(
                 selected = isSelected,
-                onClick = { selectedSugar = sugar },
+                onClick = { selectedSugar = if (isSelected) "" else sugar },
                 label = { Text(sugar) },
                 leadingIcon =
                   if (isSelected) {
