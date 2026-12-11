@@ -123,4 +123,49 @@ class CustomerProfileCacheTest {
     assertEquals(spinMs, resolvedMissingSpin.data?.lastSpinAt?.toDate()?.time)
     assertEquals(4L, resolvedMissingSpin.data?.spinCount)
   }
+
+  @Test
+  fun deletedCustomerResetPreservesRegistrationInfoAndClearsServerRewards() {
+    val withRewards =
+      sampleSaved.copy(
+        customFieldValues = mapOf("ملاحظة" to "باب خلفي"),
+        avatarImageUrl = "https://example.com/avatar.png",
+        referralCode = "MAJD123",
+        referredByCode = "FRIEND99",
+        referredByUserId = "uid_friend",
+        lastSpinAtMs = 1_750_000_123_000L,
+        spinCount = 10L,
+        lastFreeDrinkSpinCount = 10L,
+        freeDrinkCredits = 2L,
+        activeDiscountPercent = 30L,
+        discountGrantedAtMs = 1_750_000_123_000L,
+        referralDiscountPercent = 15L,
+      )
+
+    val reset = withRewards.withoutRemoteAccountState()
+    assertTrue(reset.isComplete())
+    assertEquals("أحمد المحمد", reset.fullName)
+    assertEquals("0999888777", reset.phone)
+    assertEquals("متجر الياسمين", reset.shopName)
+    assertEquals("الثاني", reset.floor)
+    assertEquals("https://example.com/avatar.png", reset.avatarImageUrl)
+    assertEquals(mapOf("ملاحظة" to "باب خلفي"), reset.customFieldValues)
+
+    assertEquals(0L, reset.freeDrinkCredits)
+    assertEquals(0L, reset.activeDiscountPercent)
+    assertEquals(0L, reset.discountGrantedAtMs)
+    assertEquals(0L, reset.referralDiscountPercent)
+    assertEquals(0L, reset.lastSpinAtMs)
+    assertEquals(0L, reset.spinCount)
+    assertEquals(0L, reset.lastFreeDrinkSpinCount)
+    assertEquals("", reset.referralCode)
+    assertEquals("", reset.referredByCode)
+    assertEquals("", reset.referredByUserId)
+
+    assertTrue(CustomerProfileResolver.needsRemoteSync(null, reset))
+    val resolvedWhenDeleted = CustomerProfileResolver.resolve(UiState.Success(null), reset) as UiState.Success
+    assertEquals("أحمد المحمد", resolvedWhenDeleted.data?.fullName)
+    assertEquals(0L, resolvedWhenDeleted.data?.freeDrinkCredits)
+    assertEquals(0L, resolvedWhenDeleted.data?.activeDiscountPercent)
+  }
 }

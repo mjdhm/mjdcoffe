@@ -196,10 +196,6 @@ class CartViewModel(
   ) {
     if (_isConfirming.value) return
     val entries = _selectedItems.value
-    if (userProfile == null) {
-      _orderFeedback.tryEmit("جاري تحميل الملف الشخصي، يرجى الانتظار.")
-      return
-    }
     if (!cafeOpen) {
       _orderFeedback.tryEmit("المقهى مغلق حالياً للطلبات عن بُعد.")
       return

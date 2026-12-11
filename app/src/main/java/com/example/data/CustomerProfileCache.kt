@@ -75,6 +75,20 @@ data class CachedCustomerRegistration(
       customFieldValues = if (remote.customFieldValues.isEmpty()) customFieldValues else remote.customFieldValues,
     ) ?: toUserProfile()
 
+  fun withoutRemoteAccountState(): CachedCustomerRegistration =
+    copy(
+      referralCode = "",
+      referredByCode = "",
+      referredByUserId = "",
+      lastSpinAtMs = 0L,
+      spinCount = 0L,
+      lastFreeDrinkSpinCount = 0L,
+      freeDrinkCredits = 0L,
+      activeDiscountPercent = 0L,
+      discountGrantedAtMs = 0L,
+      referralDiscountPercent = 0L,
+    )
+
   fun toJsonString(): String =
     SimpleJson.encodeObject(
       linkedMapOf(
@@ -244,7 +258,21 @@ class CustomerProfileCache(context: Context) {
     val remoteSpinMs = profile.lastSpinAt?.toDate()?.time ?: 0L
     if (remoteSpinMs > 0L) {
       saveSpinTimestamp(cleanUid, remoteSpinMs)
+    } else if (profile.spinCount == 0L) {
+      saveSpinTimestamp(cleanUid, 0L)
     }
+    val resolvedSpinMs =
+      when {
+        remoteSpinMs > 0L -> remoteSpinMs
+        profile.spinCount == 0L -> 0L
+        else -> existing?.lastSpinAtMs ?: 0L
+      }
+    val resolvedDiscountGrantedMs =
+      when {
+        profile.discountGrantedAt != null -> profile.discountGrantedAt.toDate().time
+        profile.activeDiscountPercent == 0L -> 0L
+        else -> existing?.discountGrantedAtMs ?: 0L
+      }
     val entry =
       CachedCustomerRegistration(
         userId = cleanUid,
@@ -257,13 +285,12 @@ class CustomerProfileCache(context: Context) {
         referralCode = profile.referralCode.ifBlank { existing?.referralCode.orEmpty() },
         referredByCode = profile.referredByCode.ifBlank { existing?.referredByCode.orEmpty() },
         referredByUserId = profile.referredByUserId.ifBlank { existing?.referredByUserId.orEmpty() },
-        lastSpinAtMs = remoteSpinMs.takeIf { it > 0L } ?: (existing?.lastSpinAtMs ?: 0L),
+        lastSpinAtMs = resolvedSpinMs,
         spinCount = profile.spinCount,
         lastFreeDrinkSpinCount = profile.lastFreeDrinkSpinCount,
         freeDrinkCredits = profile.freeDrinkCredits,
         activeDiscountPercent = profile.activeDiscountPercent,
-        discountGrantedAtMs =
-          profile.discountGrantedAt?.toDate()?.time ?: (existing?.discountGrantedAtMs ?: 0L),
+        discountGrantedAtMs = resolvedDiscountGrantedMs,
         referralDiscountPercent = profile.referralDiscountPercent,
       )
     if (!entry.isComplete() || entry.userId.isBlank()) return null
@@ -333,6 +360,24 @@ class CustomerProfileCache(context: Context) {
       .putString(KEY_LAST_SAVED, json)
       .apply()
     return updated
+  }
+
+  fun resetRemoteAccountState(userId: String): CachedCustomerRegistration? {
+    val cleanUid = userId.trim()
+    if (cleanUid.isBlank()) return null
+    val existing = getForUid(cleanUid)
+    val edit = prefs.edit().remove(spinKeyForUid(cleanUid))
+    if (existing == null) {
+      edit.apply()
+      return null
+    }
+    val reset = existing.withoutRemoteAccountState()
+    val json = reset.toJsonString()
+    edit
+      .putString(keyForUid(cleanUid), json)
+      .putString(KEY_LAST_SAVED, json)
+      .apply()
+    return reset
   }
 
   fun getForUid(userId: String): CachedCustomerRegistration? {

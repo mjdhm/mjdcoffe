@@ -63,6 +63,17 @@ class CafeRepository(
       docRef.get().await()
     }
 
+  suspend fun isUserDocumentPresentOnServer(userId: String): Boolean? {
+    if (userId.isBlank()) return null
+    return try {
+      db.collection("Users").document(userId).get(Source.SERVER).await().exists()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      null
+    }
+  }
+
   private fun <T> Flow<T>.handleSnapshotErrors(uid: String, operation: OperationType, path: String): Flow<T> =
     catch { error ->
       val firestoreError = error.unwrapFirestoreException()
@@ -412,6 +423,7 @@ class CafeRepository(
     shopName: String = "",
     floor: String = "",
     customFieldValues: Map<String, String> = emptyMap(),
+    avatarImageUrl: String = "",
   ): Result<Unit> {
     var path = "Users"
     return try {
@@ -421,18 +433,14 @@ class CafeRepository(
       val cleanShopName = shopName.trim().take(80)
       val cleanFloor = floor.trim().take(40)
       val cleanEmail = email.trim().take(120)
+      val cleanAvatar = avatarImageUrl.trim().take(350_000)
       val cleanCustom =
         customFieldValues.entries.take(20).associate { (k, v) -> k.take(60) to v.trim().take(200) }
 
       val generatedReferralCode = ReferralLogic.generateCodeForUid(uid)
       val userRef = db.collection("Users").document(uid)
       path = userRef.path
-      val userSnap =
-        try {
-          userRef.get(com.google.firebase.firestore.Source.SERVER).await()
-        } catch (_: Exception) {
-          userRef.get().await()
-        }
+      val userSnap = getServerFirst(userRef)
       var resolvedReferralCode = generatedReferralCode
       if (!userSnap.exists()) {
         val userPayload =
@@ -460,6 +468,9 @@ class CafeRepository(
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp(),
           )
+        if (cleanAvatar.isNotBlank()) {
+          userPayload["avatarImageUrl"] = cleanAvatar
+        }
         if (cleanCustom.isNotEmpty()) {
           userPayload["customFieldValues"] = cleanCustom
         }
@@ -500,7 +511,7 @@ class CafeRepository(
 
       val couponRef = db.collection("LoyaltyCoupons").document(uid)
       path = couponRef.path
-      val couponSnap = couponRef.get().await()
+      val couponSnap = getServerFirst(couponRef)
       if (!couponSnap.exists()) {
         val couponPayload =
           mapOf(
@@ -549,12 +560,12 @@ class CafeRepository(
 
       val userRef = db.collection("Users").document(uid)
       path = userRef.path
-      val existingSnap = userRef.get().await()
+      val existingSnap = getServerFirst(userRef)
       if (!existingSnap.exists()) {
         return ensureUserAndCouponInitialized(
           fullName = cleanName,
           phone = cleanPhone,
-          email = email,
+          email = email.ifBlank { auth.currentUser?.email.orEmpty() },
           shopName = cleanShopName,
           floor = cleanFloor,
           customFieldValues = cleanCustom,
@@ -568,6 +579,10 @@ class CafeRepository(
           "floor" to cleanFloor,
           "updatedAt" to FieldValue.serverTimestamp(),
         )
+      val cleanEmail = email.trim().take(120)
+      if (cleanEmail.isNotBlank() && existingSnap.getString("email").isNullOrBlank()) {
+        updates["email"] = cleanEmail
+      }
       if (cleanCustom.isNotEmpty() || existingSnap.contains("customFieldValues")) {
         updates["customFieldValues"] = cleanCustom
       }
@@ -591,6 +606,10 @@ class CafeRepository(
 
       val userRef = db.collection("Users").document(uid)
       path = userRef.path
+      val userSnap = runCatching { getServerFirst(userRef) }.getOrNull()
+      if (userSnap != null && !userSnap.exists()) {
+        return Result.success(Unit)
+      }
       userRef.update(
         mapOf(
           "fcmToken" to cleanToken,
@@ -613,6 +632,10 @@ class CafeRepository(
       val cleanAvatar = avatarImageUrl.trim().take(350_000)
       val userRef = db.collection("Users").document(uid)
       path = userRef.path
+      val userSnap = getServerFirst(userRef)
+      if (!userSnap.exists()) {
+        return Result.failure(IllegalStateException("يرجى إكمال بيانات التسجيل أولاً."))
+      }
       userRef.update(
         mapOf(
           "avatarImageUrl" to cleanAvatar,
@@ -715,7 +738,7 @@ class CafeRepository(
   }
 
   suspend fun placeOrder(
-    userProfile: UserProfile,
+    userProfile: UserProfile?,
     loyaltyCoupon: LoyaltyCoupon?,
     cartEntries: List<CartEntry>,
     customerName: String,
@@ -740,9 +763,78 @@ class CafeRepository(
       val cleanFloor = floor.trim()
       val cleanNote = note.trim().take(300)
       require(cleanName.length in 1..80) { "يرجى إدخال اسم الشخص." }
-      require(cleanPhone.length in 1..24) { "يرجى إدخال رقم هاتف صحيح." }
+      require(cleanPhone.length in 1..24) { "يرجى إدخال رقم الهاتف." }
       require(cleanShopName.length in 1..80) { "يرجى إدخال اسم المحل." }
       require(cleanFloor.length in 1..40) { "يرجى إدخال الطابق." }
+
+      val userRef = db.collection("Users").document(uid)
+      path = userRef.path
+      var freshUserSnap = getServerFirst(userRef)
+      val resolvedEmail =
+        userProfile?.email?.trim().orEmpty().ifBlank { auth.currentUser?.email.orEmpty() }
+      if (!freshUserSnap.exists()) {
+        val initRes =
+          ensureUserAndCouponInitialized(
+            fullName = cleanName,
+            phone = cleanPhone,
+            email = resolvedEmail,
+            shopName = cleanShopName,
+            floor = cleanFloor,
+            customFieldValues = userProfile?.customFieldValues ?: emptyMap(),
+            avatarImageUrl = userProfile?.avatarImageUrl.orEmpty(),
+          )
+        if (initRes.isFailure) {
+          return Result.failure(
+            initRes.exceptionOrNull()
+              ?: IllegalStateException("تعذر تسجيل بيانات الزبون قبل إرسال الطلب.")
+          )
+        }
+        freshUserSnap = getServerFirst(userRef)
+        if (!freshUserSnap.exists()) {
+          return Result.failure(IllegalStateException("تعذر إنشاء ملف الزبون على الخادم، يرجى المحاولة مجدداً."))
+        }
+      }
+
+      var effectiveUser =
+        freshUserSnap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+          ?: (userProfile ?: UserProfile(userId = uid))
+
+      if (!effectiveUser.isRegistrationComplete()) {
+        updateCustomerProfile(
+          fullName = cleanName,
+          phone = cleanPhone,
+          shopName = cleanShopName,
+          floor = cleanFloor,
+          email = resolvedEmail,
+          customFieldValues = effectiveUser.customFieldValues.ifEmpty { userProfile?.customFieldValues ?: emptyMap() },
+        )
+        effectiveUser =
+          effectiveUser.copy(
+            fullName = cleanName,
+            phone = cleanPhone,
+            shopName = cleanShopName,
+            floor = cleanFloor,
+          )
+      }
+
+      val couponRef = db.collection("LoyaltyCoupons").document(uid)
+      path = couponRef.path
+      val freshCouponSnap = getServerFirst(couponRef)
+      val effectiveCoupon =
+        if (freshCouponSnap.exists()) {
+          freshCouponSnap.toObject(LoyaltyCoupon::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        } else {
+          ensureUserAndCouponInitialized(
+            fullName = cleanName,
+            phone = cleanPhone,
+            email = resolvedEmail,
+            shopName = cleanShopName,
+            floor = cleanFloor,
+            customFieldValues = effectiveUser.customFieldValues,
+            avatarImageUrl = effectiveUser.avatarImageUrl,
+          )
+          null
+        }
 
       val orderItems =
         cartEntries.map { entry ->
@@ -756,8 +848,8 @@ class CafeRepository(
       val summary = orderItems.joinToString("، ") { "${it.quantity}× ${it.name}" }.take(300)
       val subtotal = cartEntries.sumOf { it.lineTotal() }
 
-      val usingLoyaltyFree = redeemLoyaltyDrink && (loyaltyCoupon?.freeDrinksAvailable ?: 0L) > 0L
-      val usingWheelFree = !usingLoyaltyFree && redeemWheelFreeDrink && userProfile.freeDrinkCredits > 0L
+      val usingLoyaltyFree = redeemLoyaltyDrink && (effectiveCoupon?.freeDrinksAvailable ?: 0L) > 0L
+      val usingWheelFree = !usingLoyaltyFree && redeemWheelFreeDrink && effectiveUser.freeDrinkCredits > 0L
       val usingFreeDrink = usingLoyaltyFree || usingWheelFree
 
       val freeDrinkDiscount =
@@ -773,8 +865,8 @@ class CafeRepository(
           else -> 0.0
         }
 
-      val validWheelDiscountPercent = CafeFormatters.effectiveDiscountPercent(userProfile)
-      val validReferralDiscountPercent = CafeFormatters.effectiveReferralDiscountPercent(userProfile)
+      val validWheelDiscountPercent = CafeFormatters.effectiveDiscountPercent(effectiveUser)
+      val validReferralDiscountPercent = CafeFormatters.effectiveReferralDiscountPercent(effectiveUser)
       val appliedWheelPercent =
         if (!usingFreeDrink && applyWheelDiscount && validWheelDiscountPercent > 0L) validWheelDiscountPercent
         else 0L
@@ -797,19 +889,12 @@ class CafeRepository(
       val orderRef = db.collection("Orders").document()
       val orderId = orderRef.id
       path = orderRef.path
-      val userRef = db.collection("Users").document(uid)
-      val freshUserSnap =
-        if (appliedWheelPercent > 0L || userProfile.referredByUserId.isBlank()) {
-          runCatching { getServerFirst(userRef) }.getOrNull()
-        } else {
-          null
-        }
       val resolvedWheelGrantedAt =
         if (appliedWheelPercent > 0L) {
-          freshUserSnap?.getTimestamp("discountGrantedAt")
-            ?: freshUserSnap?.getTimestamp("lastSpinAt")
-            ?: userProfile.discountGrantedAt
-            ?: userProfile.lastSpinAt
+          freshUserSnap.getTimestamp("discountGrantedAt")
+            ?: freshUserSnap.getTimestamp("lastSpinAt")
+            ?: effectiveUser.discountGrantedAt
+            ?: effectiveUser.lastSpinAt
         } else {
           null
         }
@@ -847,23 +932,23 @@ class CafeRepository(
       orderRef.set(orderPayload).await()
 
       path = userRef.path
-      val updatedRecent = (listOf(orderId) + userProfile.recentOrderIds).distinct().take(20)
+      val updatedRecent = (listOf(orderId) + effectiveUser.recentOrderIds).distinct().take(20)
       val updatedWheelFree =
         if (usingWheelFree && freeDrinkDiscount > 0.0) {
-          (userProfile.freeDrinkCredits - 1L).coerceAtLeast(0L)
+          (effectiveUser.freeDrinkCredits - 1L).coerceAtLeast(0L)
         } else {
-          userProfile.freeDrinkCredits
+          effectiveUser.freeDrinkCredits
         }
       // Active spin discount is applied on the next order or cleared once expired after 24h;
       // referral discount is tracked independently and cleared only when applied.
       val updatedWheelDiscount =
         when {
           appliedWheelPercent > 0L -> 0L
-          CafeFormatters.isDiscountExpired(userProfile) -> 0L
-          else -> userProfile.activeDiscountPercent
+          CafeFormatters.isDiscountExpired(effectiveUser) -> 0L
+          else -> effectiveUser.activeDiscountPercent
         }
       val updatedReferralDiscount =
-        if (appliedReferralPercent > 0L) 0L else userProfile.referralDiscountPercent
+        if (appliedReferralPercent > 0L) 0L else effectiveUser.referralDiscountPercent
 
       userRef.update(
         mapOf(
@@ -877,8 +962,7 @@ class CafeRepository(
         )
       ).await()
 
-      if (usingLoyaltyFree && freeDrinkDiscount > 0.0 && loyaltyCoupon != null) {
-        val couponRef = db.collection("LoyaltyCoupons").document(uid)
+      if (usingLoyaltyFree && freeDrinkDiscount > 0.0 && effectiveCoupon != null) {
         path = couponRef.path
         couponRef.update(
           mapOf(
@@ -890,22 +974,14 @@ class CafeRepository(
       }
 
       // Check if this invitee has a linked referral code that hasn't been claimed yet.
-      // Fallback to Firestore user doc if local profile state didn't carry referredByUserId yet.
-      var resolvedReferrerUid =
-        userProfile.referredByUserId.trim().ifBlank { freshUserSnap?.getString("referredByUserId").orEmpty().trim() }
-      var resolvedReferredByCode =
+      val resolvedReferrerUid =
+        effectiveUser.referredByUserId.trim().ifBlank {
+          freshUserSnap.getString("referredByUserId").orEmpty().trim()
+        }
+      val resolvedReferredByCode =
         ReferralLogic.normalizeCode(
-          userProfile.referredByCode.ifBlank { freshUserSnap?.getString("referredByCode").orEmpty() }
+          effectiveUser.referredByCode.ifBlank { freshUserSnap.getString("referredByCode").orEmpty() }
         )
-      if ((resolvedReferrerUid.isBlank() || resolvedReferredByCode.isBlank()) && freshUserSnap == null) {
-        val loadedUserSnap = runCatching { getServerFirst(userRef) }.getOrNull()
-        if (resolvedReferrerUid.isBlank()) {
-          resolvedReferrerUid = loadedUserSnap?.getString("referredByUserId").orEmpty().trim()
-        }
-        if (resolvedReferredByCode.isBlank()) {
-          resolvedReferredByCode = ReferralLogic.normalizeCode(loadedUserSnap?.getString("referredByCode").orEmpty())
-        }
-      }
 
       if (resolvedReferrerUid.isNotBlank() &&
         resolvedReferrerUid != uid &&
@@ -1212,7 +1288,23 @@ class CafeRepository(
       check(uid == userProfile.userId)
       val userRef = db.collection("Users").document(uid)
       path = userRef.path
-      val snap = getServerFirst(userRef)
+      var snap = getServerFirst(userRef)
+      if (!snap.exists()) {
+        val initRes =
+          ensureUserAndCouponInitialized(
+            fullName = userProfile.fullName,
+            phone = userProfile.phone,
+            email = userProfile.email.ifBlank { auth.currentUser?.email.orEmpty() },
+            shopName = userProfile.shopName,
+            floor = userProfile.floor,
+            customFieldValues = userProfile.customFieldValues,
+            avatarImageUrl = userProfile.avatarImageUrl,
+          )
+        if (initRes.isFailure) {
+          return Result.failure(initRes.exceptionOrNull() ?: IllegalStateException("تعذر تهيئة حساب الزبون."))
+        }
+        snap = getServerFirst(userRef)
+      }
       val serverProfile =
         if (snap.exists()) {
           snap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)

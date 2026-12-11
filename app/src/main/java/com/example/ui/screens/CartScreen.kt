@@ -222,6 +222,12 @@ fun CartOrderContent(
 
   val hasLoyaltyFree = (loyaltyCoupon?.freeDrinksAvailable ?: 0L) > 0L
   val hasWheelFree = (userProfile?.freeDrinkCredits ?: 0L) > 0L
+  LaunchedEffect(hasLoyaltyFree) {
+    if (!hasLoyaltyFree) redeemLoyalty = false
+  }
+  LaunchedEffect(hasWheelFree) {
+    if (!hasWheelFree) redeemWheelFree = false
+  }
   val hasPopularInCart = remember(cartEntries, popularItemIds) {
     cartEntries.any { PopularDrinkLogic.isPopularItem(it.menuItem, popularItemIds) }
   }

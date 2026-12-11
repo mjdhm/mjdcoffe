@@ -905,10 +905,13 @@ private fun AuthenticatedCafeShell(
       return@RoastAndOrderTheme
     }
 
-    if (userProfile != null && !userProfile.isRegistrationComplete()) {
+    if (!isAdmin &&
+      userProfileState is UiState.Success &&
+      (userProfile == null || !userProfile.isRegistrationComplete())
+    ) {
       CustomerRegistrationScreen(
         cafeConfig = cafeConfig,
-        userProfile = userProfile,
+        userProfile = userProfile ?: com.example.data.UserProfile(userId = user.uid, email = user.email.orEmpty()),
         savedFallback = lastSavedRegistration,
         isSaving = isSavingProfile,
         onCompleteRegistration = { name, phone, shop, floor, customFields, referralCode ->

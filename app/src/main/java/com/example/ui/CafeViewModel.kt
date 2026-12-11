@@ -129,7 +129,7 @@ class CafeViewModel(
   val lastSavedRegistration: StateFlow<CachedCustomerRegistration?> =
     _lastSavedRegistration.asStateFlow()
   private val _optimisticSpinAtMs = MutableStateFlow(0L)
-  private var hasSyncedCachedProfileToRemote = false
+  private var isRecreatingMissingRemoteProfile = false
 
   private val remoteUserProfileState: StateFlow<UiState<UserProfile?>> =
     repository.observeUserProfile(currentUserId)
@@ -330,13 +330,25 @@ class CafeViewModel(
       }
       _menuLayoutMode.value = favoritesCache.loadMenuLayoutMode(currentUserId)
 
+      var effectiveCached = cachedForUid
+      if (!isAdminUser) {
+        val serverExists = repository.isUserDocumentPresentOnServer(currentUserId)
+        if (serverExists == false) {
+          _optimisticSpinAtMs.value = 0L
+          effectiveCached = profileCache.resetRemoteAccountState(currentUserId)
+          _cachedRegistration.value = effectiveCached
+          _lastSavedRegistration.value = effectiveCached ?: lastSaved
+        }
+      }
+
       repository.ensureUserAndCouponInitialized(
-        fullName = cachedForUid?.fullName ?: defaultDisplayName,
-        phone = cachedForUid?.phone ?: defaultPhone,
+        fullName = effectiveCached?.fullName ?: defaultDisplayName,
+        phone = effectiveCached?.phone ?: defaultPhone,
         email = userEmail,
-        shopName = cachedForUid?.shopName.orEmpty(),
-        floor = cachedForUid?.floor.orEmpty(),
-        customFieldValues = cachedForUid?.customFieldValues ?: emptyMap(),
+        shopName = effectiveCached?.shopName.orEmpty(),
+        floor = effectiveCached?.floor.orEmpty(),
+        customFieldValues = effectiveCached?.customFieldValues ?: emptyMap(),
+        avatarImageUrl = effectiveCached?.avatarImageUrl.orEmpty(),
       )
       delay(2500L)
       CafeNotificationHelper.scheduleBackgroundSync(appContext)
@@ -412,26 +424,75 @@ class CafeViewModel(
               }
             }
             if (remote != null && remote.isRegistrationComplete()) {
+              if (!_isClaimingWheel.value &&
+                remote.lastSpinAt == null &&
+                remote.spinCount == 0L &&
+                _optimisticSpinAtMs.value > 0L
+              ) {
+                _optimisticSpinAtMs.value = 0L
+                withContext(Dispatchers.IO) {
+                  profileCache.saveSpinTimestamp(currentUserId, 0L)
+                }
+              }
               val saved = withContext(Dispatchers.IO) { profileCache.save(remote) }
               if (saved != null) {
                 _cachedRegistration.value = saved
                 _lastSavedRegistration.value = saved
               }
+            } else if (remote == null) {
+              val serverExists =
+                withContext(Dispatchers.IO) {
+                  repository.isUserDocumentPresentOnServer(currentUserId)
+                }
+              if (serverExists == false) {
+                _optimisticSpinAtMs.value = 0L
+                val resetCached =
+                  withContext(Dispatchers.IO) {
+                    profileCache.resetRemoteAccountState(currentUserId)
+                  }
+                _cachedRegistration.value = resetCached
+                if (resetCached != null) {
+                  _lastSavedRegistration.value = resetCached
+                }
+                if (resetCached != null &&
+                  resetCached.isComplete() &&
+                  !isRecreatingMissingRemoteProfile
+                ) {
+                  isRecreatingMissingRemoteProfile = true
+                  try {
+                    repository.ensureUserAndCouponInitialized(
+                      fullName = resetCached.fullName,
+                      phone = resetCached.phone,
+                      email = userEmail,
+                      shopName = resetCached.shopName,
+                      floor = resetCached.floor,
+                      customFieldValues = resetCached.customFieldValues,
+                      avatarImageUrl = resetCached.avatarImageUrl,
+                    )
+                  } finally {
+                    isRecreatingMissingRemoteProfile = false
+                  }
+                }
+              }
             } else {
               val cached = _cachedRegistration.value
-              if (!hasSyncedCachedProfileToRemote &&
+              if (!isRecreatingMissingRemoteProfile &&
                 cached != null &&
                 CustomerProfileResolver.needsRemoteSync(remote, cached)
               ) {
-                hasSyncedCachedProfileToRemote = true
-                repository.updateCustomerProfile(
-                  fullName = cached.fullName,
-                  phone = cached.phone,
-                  shopName = cached.shopName,
-                  floor = cached.floor,
-                  email = userEmail,
-                  customFieldValues = cached.customFieldValues,
-                )
+                isRecreatingMissingRemoteProfile = true
+                try {
+                  repository.updateCustomerProfile(
+                    fullName = cached.fullName,
+                    phone = cached.phone,
+                    shopName = cached.shopName,
+                    floor = cached.floor,
+                    email = userEmail,
+                    customFieldValues = cached.customFieldValues,
+                  )
+                } finally {
+                  isRecreatingMissingRemoteProfile = false
+                }
               }
             }
           }
