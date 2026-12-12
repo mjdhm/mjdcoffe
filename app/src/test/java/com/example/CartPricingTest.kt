@@ -4,10 +4,13 @@ import com.example.data.CafeFormatters
 import com.example.data.CartEntry
 import com.example.data.LoyaltyCoupon
 import com.example.data.MenuItem
+import com.example.data.OrderPricingCalculator
 import com.example.data.UserProfile
 import com.example.ui.CartViewModel
 import com.google.firebase.Timestamp
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Date
 
@@ -103,8 +106,8 @@ class CartPricingTest {
     assertEquals(150.0, pricing.discountAmount, 0.001)
     assertEquals(100.0, pricing.totalAmount, 0.001)
 
-    // Without any popular items, 10-order loyalty free drink grants 0 discount
-    val nonPopularPricing =
+    // Without any popular items in cart, loyalty free drink falls back to highest-priced cart item
+    val fallbackPricing =
       CartViewModel.calculatePricing(
         entries = listOf(CartEntry(menuItem = croissant, quantity = 1)),
         userProfile = UserProfile(userId = "u1"),
@@ -114,8 +117,92 @@ class CartPricingTest {
         applyWheelDiscount = false,
         popularItemIds = setOf("latte"),
       )
-    assertEquals(0.0, nonPopularPricing.discountAmount, 0.001)
-    assertEquals(100.0, nonPopularPricing.totalAmount, 0.001)
+    assertEquals(100.0, fallbackPricing.discountAmount, 0.001)
+    assertEquals(0.0, fallbackPricing.totalAmount, 0.001)
+  }
+
+  @Test
+  fun calculatePricing_stacksLoyaltyFreeDrinkWithoutConflictingWithOtherDiscounts() {
+    val nowMs = 1_700_000_000_000L
+    val coupon = LoyaltyCoupon(userId = "u1", freeDrinksAvailable = 1L)
+    val user =
+      UserProfile(
+        userId = "u1",
+        activeDiscountPercent = 20L,
+        discountGrantedAt = Timestamp(Date(nowMs - 60_000L)),
+        referralDiscountPercent = 10L,
+        freeDrinkCredits = 1L,
+      )
+
+    // 1. Multi-item cart: Loyalty covers Latte (150), remaining 100 receives 20%+10%=30% discount (=30) -> total 70
+    val multiWithPercent =
+      OrderPricingCalculator.calculate(
+        entries =
+          listOf(
+            CartEntry(menuItem = latte, quantity = 1),
+            CartEntry(menuItem = croissant, quantity = 1),
+          ),
+        userProfile = user,
+        loyaltyCoupon = coupon,
+        redeemLoyaltyDrink = true,
+        redeemWheelFreeDrink = false,
+        applyWheelDiscount = true,
+        popularItemIds = setOf("latte"),
+        nowMs = nowMs,
+        applyReferralDiscount = true,
+      )
+    assertTrue(multiWithPercent.usedLoyaltyFreeDrink)
+    assertFalse(multiWithPercent.usedWheelFreeDrink)
+    assertEquals(20L, multiWithPercent.appliedWheelDiscountPercent)
+    assertEquals(10L, multiWithPercent.appliedReferralDiscountPercent)
+    assertEquals(150.0, multiWithPercent.freeDrinkDiscount, 0.001)
+    assertEquals(30.0, multiWithPercent.percentDiscount, 0.001)
+    assertEquals(180.0, multiWithPercent.discountAmount, 0.001)
+    assertEquals(70.0, multiWithPercent.totalAmount, 0.001)
+
+    // 2. Single-item cart covered 100% by Loyalty free drink preserves Wheel/Referral % and Wheel free credit
+    val singleFullyCovered =
+      OrderPricingCalculator.calculate(
+        entries = listOf(CartEntry(menuItem = latte, quantity = 1)),
+        userProfile = user,
+        loyaltyCoupon = coupon,
+        redeemLoyaltyDrink = true,
+        redeemWheelFreeDrink = true,
+        applyWheelDiscount = true,
+        popularItemIds = emptySet(),
+        nowMs = nowMs,
+        applyReferralDiscount = true,
+      )
+    assertTrue(singleFullyCovered.usedLoyaltyFreeDrink)
+    assertFalse(singleFullyCovered.usedWheelFreeDrink)
+    assertEquals(0L, singleFullyCovered.appliedWheelDiscountPercent)
+    assertEquals(0L, singleFullyCovered.appliedReferralDiscountPercent)
+    assertEquals(150.0, singleFullyCovered.discountAmount, 0.001)
+    assertEquals(0.0, singleFullyCovered.totalAmount, 0.001)
+
+    // 3. Two-item cart with BOTH Loyalty free drink + Wheel free drink covers two separate items
+    val bothFreeDrinks =
+      OrderPricingCalculator.calculate(
+        entries =
+          listOf(
+            CartEntry(menuItem = latte, quantity = 1),
+            CartEntry(menuItem = croissant, quantity = 1),
+          ),
+        userProfile = user,
+        loyaltyCoupon = coupon,
+        redeemLoyaltyDrink = true,
+        redeemWheelFreeDrink = true,
+        applyWheelDiscount = true,
+        popularItemIds = setOf("latte"),
+        nowMs = nowMs,
+        applyReferralDiscount = true,
+      )
+    assertTrue(bothFreeDrinks.usedLoyaltyFreeDrink)
+    assertTrue(bothFreeDrinks.usedWheelFreeDrink)
+    assertEquals(250.0, bothFreeDrinks.freeDrinkDiscount, 0.001)
+    assertEquals(0L, bothFreeDrinks.appliedWheelDiscountPercent)
+    assertEquals(0L, bothFreeDrinks.appliedReferralDiscountPercent)
+    assertEquals(0.0, bothFreeDrinks.totalAmount, 0.001)
   }
 
   @Test

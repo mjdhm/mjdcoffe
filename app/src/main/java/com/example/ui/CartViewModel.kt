@@ -7,6 +7,7 @@ import com.example.data.CafeRepository
 import com.example.data.CartEntry
 import com.example.data.LoyaltyCoupon
 import com.example.data.MenuItem
+import com.example.data.OrderPricingCalculator
 import com.example.data.UserProfile
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,7 +18,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlin.math.max
 
 data class OrderPricingSummary(
   val subtotal: Double = 0.0,
@@ -318,55 +318,22 @@ class CartViewModel(
       nowMs: Long = System.currentTimeMillis(),
       applyReferralDiscount: Boolean = true,
     ): OrderPricingSummary {
-      val subtotal = calculateSubtotal(entries)
-      if (entries.isEmpty()) return OrderPricingSummary()
-
-      val usingLoyaltyFree =
-        redeemLoyaltyDrink && (loyaltyCoupon?.freeDrinksAvailable ?: 0L) > 0L
-      val usingWheelFree =
-        !usingLoyaltyFree && redeemWheelFreeDrink && (userProfile?.freeDrinkCredits ?: 0L) > 0L
-      val usingFreeDrink = usingLoyaltyFree || usingWheelFree
-
-      val freeDrinkDiscount =
-        when {
-          usingLoyaltyFree -> {
-            // 10-orders loyalty free drink is strictly from the most popular / top products
-            val popularEntries =
-              entries.filter { com.example.data.PopularDrinkLogic.isPopularItem(it.menuItem, popularItemIds) }
-            popularEntries.maxOfOrNull { it.unitPrice() } ?: 0.0
-          }
-          usingWheelFree -> {
-            entries.maxOfOrNull { it.unitPrice() } ?: 0.0
-          }
-          else -> 0.0
-        }
-
-      val wheelDiscountPercent =
-        if (!usingFreeDrink && applyWheelDiscount) {
-          CafeFormatters.effectiveDiscountPercent(userProfile, nowMs)
-        } else {
-          0L
-        }
-      val referralDiscountPercent =
-        if (!usingFreeDrink && applyReferralDiscount) {
-          CafeFormatters.effectiveReferralDiscountPercent(userProfile)
-        } else {
-          0L
-        }
-      val combinedDiscountPercent = (wheelDiscountPercent + referralDiscountPercent).coerceIn(0L, 100L)
-      val percentDiscount =
-        if (combinedDiscountPercent > 0L) {
-          subtotal * (combinedDiscountPercent.toDouble() / 100.0)
-        } else {
-          0.0
-        }
-
-      val totalDiscount = (freeDrinkDiscount + percentDiscount).coerceAtMost(subtotal)
-      val totalAmount = max(0.0, subtotal - totalDiscount)
+      val detailed =
+        OrderPricingCalculator.calculate(
+          entries = entries,
+          userProfile = userProfile,
+          loyaltyCoupon = loyaltyCoupon,
+          redeemLoyaltyDrink = redeemLoyaltyDrink,
+          redeemWheelFreeDrink = redeemWheelFreeDrink,
+          applyWheelDiscount = applyWheelDiscount,
+          popularItemIds = popularItemIds,
+          nowMs = nowMs,
+          applyReferralDiscount = applyReferralDiscount,
+        )
       return OrderPricingSummary(
-        subtotal = subtotal,
-        discountAmount = totalDiscount,
-        totalAmount = totalAmount,
+        subtotal = detailed.subtotal,
+        discountAmount = detailed.discountAmount,
+        totalAmount = detailed.totalAmount,
       )
     }
   }

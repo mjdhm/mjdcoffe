@@ -8,6 +8,7 @@ import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.roundToLong
 
 enum class OrderStatus(val label: String) {
@@ -799,6 +800,155 @@ data class CartEntry(
     DrinkCustomizationLogic.effectiveUnitPrice(menuItem.price, customizationSummary)
 
   fun lineTotal(): Double = unitPrice() * quantity
+}
+
+data class LoyaltyStampResult(
+  val stampsCount: Long,
+  val freeDrinksAvailable: Long,
+  val earnedFreeDrinks: Long,
+)
+
+object LoyaltyStampPolicy {
+  fun applyCompletedOrderStamp(
+    currentStampsCount: Long,
+    targetStamps: Long,
+    currentFreeDrinksAvailable: Long,
+  ): LoyaltyStampResult {
+    val safeTarget = targetStamps.coerceIn(1L, 20L)
+    val safeCurrentStamps = currentStampsCount.coerceAtLeast(0L)
+    val nextRaw = safeCurrentStamps + 1L
+    val earned = nextRaw / safeTarget
+    val nextStamps = nextRaw % safeTarget
+    val nextFree = (currentFreeDrinksAvailable.coerceAtLeast(0L) + earned).coerceAtMost(100L)
+    return LoyaltyStampResult(
+      stampsCount = nextStamps,
+      freeDrinksAvailable = nextFree,
+      earnedFreeDrinks = earned,
+    )
+  }
+}
+
+data class OrderPricingResult(
+  val subtotal: Double = 0.0,
+  val freeDrinkDiscount: Double = 0.0,
+  val loyaltyFreeDiscount: Double = 0.0,
+  val wheelFreeDiscount: Double = 0.0,
+  val remainingAfterFreeDrinks: Double = 0.0,
+  val percentDiscount: Double = 0.0,
+  val appliedWheelDiscountPercent: Long = 0L,
+  val appliedReferralDiscountPercent: Long = 0L,
+  val usedLoyaltyFreeDrink: Boolean = false,
+  val usedWheelFreeDrink: Boolean = false,
+  val discountAmount: Double = 0.0,
+  val totalAmount: Double = 0.0,
+)
+
+object OrderPricingCalculator {
+  private data class CartUnit(
+    val unitPrice: Double,
+    val isPopular: Boolean,
+  )
+
+  fun calculate(
+    entries: List<CartEntry>,
+    userProfile: UserProfile?,
+    loyaltyCoupon: LoyaltyCoupon?,
+    redeemLoyaltyDrink: Boolean,
+    redeemWheelFreeDrink: Boolean,
+    applyWheelDiscount: Boolean,
+    popularItemIds: Set<String> = emptySet(),
+    nowMs: Long = System.currentTimeMillis(),
+    applyReferralDiscount: Boolean = true,
+  ): OrderPricingResult {
+    if (entries.isEmpty()) return OrderPricingResult()
+    val subtotal = entries.sumOf { it.lineTotal() }
+
+    val remainingUnits = mutableListOf<CartUnit>()
+    entries.forEach { entry ->
+      val qty = entry.quantity.coerceIn(0, 200)
+      val price = entry.unitPrice().coerceAtLeast(0.0)
+      val popular = PopularDrinkLogic.isPopularItem(entry.menuItem, popularItemIds)
+      repeat(qty) {
+        remainingUnits.add(CartUnit(unitPrice = price, isPopular = popular))
+      }
+    }
+
+    var loyaltyFreeDiscount = 0.0
+    var usedLoyaltyFree = false
+    if (redeemLoyaltyDrink && (loyaltyCoupon?.freeDrinksAvailable ?: 0L) > 0L) {
+      val preferredIdx =
+        remainingUnits.indices
+          .filter { remainingUnits[it].isPopular && remainingUnits[it].unitPrice > 0.0 }
+          .maxByOrNull { remainingUnits[it].unitPrice }
+      val fallbackIdx =
+        remainingUnits.indices
+          .filter { remainingUnits[it].unitPrice > 0.0 }
+          .maxByOrNull { remainingUnits[it].unitPrice }
+      val chosenIdx = preferredIdx ?: fallbackIdx
+      if (chosenIdx != null) {
+        loyaltyFreeDiscount = remainingUnits[chosenIdx].unitPrice
+        usedLoyaltyFree = true
+        remainingUnits.removeAt(chosenIdx)
+      }
+    }
+
+    var wheelFreeDiscount = 0.0
+    var usedWheelFree = false
+    if (redeemWheelFreeDrink && (userProfile?.freeDrinkCredits ?: 0L) > 0L) {
+      val chosenIdx =
+        remainingUnits.indices
+          .filter { remainingUnits[it].unitPrice > 0.0 }
+          .maxByOrNull { remainingUnits[it].unitPrice }
+      if (chosenIdx != null) {
+        wheelFreeDiscount = remainingUnits[chosenIdx].unitPrice
+        usedWheelFree = true
+        remainingUnits.removeAt(chosenIdx)
+      }
+    }
+
+    val freeDrinkDiscount = (loyaltyFreeDiscount + wheelFreeDiscount).coerceAtMost(subtotal)
+    val remainingAfterFree = max(0.0, subtotal - freeDrinkDiscount)
+
+    val validWheelPercent = CafeFormatters.effectiveDiscountPercent(userProfile, nowMs)
+    val validReferralPercent = CafeFormatters.effectiveReferralDiscountPercent(userProfile)
+
+    val appliedWheelPercent =
+      if (remainingAfterFree > 0.0001 && applyWheelDiscount && validWheelPercent > 0L) {
+        validWheelPercent
+      } else {
+        0L
+      }
+    val appliedReferralPercent =
+      if (remainingAfterFree > 0.0001 && applyReferralDiscount && validReferralPercent > 0L) {
+        validReferralPercent
+      } else {
+        0L
+      }
+    val combinedPercent = (appliedWheelPercent + appliedReferralPercent).coerceIn(0L, 100L)
+    val percentDiscount =
+      if (combinedPercent > 0L && remainingAfterFree > 0.0001) {
+        remainingAfterFree * (combinedPercent.toDouble() / 100.0)
+      } else {
+        0.0
+      }
+
+    val totalDiscount = (freeDrinkDiscount + percentDiscount).coerceIn(0.0, subtotal)
+    val totalAmount = max(0.0, subtotal - totalDiscount)
+    return OrderPricingResult(
+      subtotal = subtotal,
+      freeDrinkDiscount = freeDrinkDiscount,
+      loyaltyFreeDiscount = loyaltyFreeDiscount,
+      wheelFreeDiscount = wheelFreeDiscount,
+      remainingAfterFreeDrinks = remainingAfterFree,
+      percentDiscount = percentDiscount,
+      appliedWheelDiscountPercent = appliedWheelPercent,
+      appliedReferralDiscountPercent = appliedReferralPercent,
+      usedLoyaltyFreeDrink = usedLoyaltyFree,
+      usedWheelFreeDrink = usedWheelFree,
+      discountAmount = totalDiscount,
+      totalAmount = totalAmount,
+    )
+  }
 }
 
 sealed interface UiState<out T> {

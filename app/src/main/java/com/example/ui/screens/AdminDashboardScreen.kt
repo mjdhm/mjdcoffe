@@ -1124,7 +1124,12 @@ private fun AdminCustomersTab(
                     horizontalArrangement = Arrangement.SpaceBetween,
                   ) {
                     Text(
-                      text = "بطاقة الولاء (${coupon.stampsCount}/${coupon.targetStamps} طلبات)",
+                      text =
+                        if (coupon.freeDrinksAvailable > 0L) {
+                          "بطاقة الولاء (${coupon.stampsCount}/${coupon.targetStamps} طلبات) • ${coupon.freeDrinksAvailable} مجاني"
+                        } else {
+                          "بطاقة الولاء (${coupon.stampsCount}/${coupon.targetStamps} طلبات)"
+                        },
                       style = MaterialTheme.typography.bodyMedium,
                       modifier = Modifier.weight(1f).padding(end = 10.dp),
                     )

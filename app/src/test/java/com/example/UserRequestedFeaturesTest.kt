@@ -523,7 +523,7 @@ class UserRequestedFeaturesTest {
     val coupon = LoyaltyCoupon(userId = "u1", freeDrinksAvailable = 1L)
     val profile = UserProfile(userId = "u1", fullName = "كريم", freeDrinkCredits = 1L)
 
-    // Non-popular cart cannot redeem 10-order loyalty free drink
+    // Non-popular cart falls back to discounting the highest-priced cart item instead of granting 0
     val nonPopularSummary =
       CartViewModel.calculatePricing(
         entries = listOf(CartEntry(menuItem = regularDrink, quantity = 1)),
@@ -535,8 +535,8 @@ class UserRequestedFeaturesTest {
         popularItemIds = resolvedPopularIds,
       )
     assertEquals(60.0, nonPopularSummary.subtotal, 0.001)
-    assertEquals(0.0, nonPopularSummary.discountAmount, 0.001)
-    assertEquals(60.0, nonPopularSummary.totalAmount, 0.001)
+    assertEquals(60.0, nonPopularSummary.discountAmount, 0.001)
+    assertEquals(0.0, nonPopularSummary.totalAmount, 0.001)
 
     // Mixed cart discounts the popular item only
     val mixedSummary =

@@ -43,4 +43,28 @@ class LoyaltyProgramLogicTest {
 
     assertFalse(metrics.isVisibleToCustomer)
   }
+
+  @Test
+  fun loyaltyStampPolicy_unlocksFreeDrinkOnTenthCompletedOrderAndSelfHealsOverflow() {
+    val ninthToTenth =
+      com.example.data.LoyaltyStampPolicy.applyCompletedOrderStamp(
+        currentStampsCount = 9L,
+        targetStamps = 10L,
+        currentFreeDrinksAvailable = 0L,
+      )
+    assertEquals(0L, ninthToTenth.stampsCount)
+    assertEquals(1L, ninthToTenth.freeDrinksAvailable)
+    assertEquals(1L, ninthToTenth.earnedFreeDrinks)
+
+    // Even if stamps somehow reached target without unlocking previously, completing next order awards the free drink
+    val recovered =
+      com.example.data.LoyaltyStampPolicy.applyCompletedOrderStamp(
+        currentStampsCount = 10L,
+        targetStamps = 10L,
+        currentFreeDrinksAvailable = 0L,
+      )
+    assertEquals(1L, recovered.stampsCount)
+    assertEquals(1L, recovered.freeDrinksAvailable)
+    assertEquals(1L, recovered.earnedFreeDrinks)
+  }
 }

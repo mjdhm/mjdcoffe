@@ -71,6 +71,7 @@ import com.example.data.CustomizationMode
 import com.example.data.DrinkCustomizationLogic
 import com.example.data.LoyaltyCoupon
 import com.example.data.MenuCategory
+import com.example.data.OrderPricingCalculator
 import com.example.data.PopularDrinkLogic
 import com.example.data.UserProfile
 import com.example.ui.CartViewModel
@@ -205,7 +206,12 @@ fun CartOrderContent(
       showEditDeliveryDetails = false
     }
   }
-  var redeemLoyalty by remember { mutableStateOf(false) }
+  val hasLoyaltyFree = (loyaltyCoupon?.freeDrinksAvailable ?: 0L) > 0L
+  val hasWheelFree = (userProfile?.freeDrinkCredits ?: 0L) > 0L
+  val totalUnitsInCart = remember(cartEntries) { cartEntries.sumOf { it.quantity.coerceAtLeast(0) } }
+
+  var redeemLoyalty by remember { mutableStateOf(hasLoyaltyFree) }
+  var loyaltySelectionTouched by remember { mutableStateOf(false) }
   var redeemWheelFree by remember { mutableStateOf(false) }
 
   val effectiveDiscountPercent = CafeFormatters.effectiveDiscountPercent(userProfile)
@@ -220,16 +226,20 @@ fun CartOrderContent(
     mutableStateOf(effectiveReferralPercent > 0L)
   }
 
-  val hasLoyaltyFree = (loyaltyCoupon?.freeDrinksAvailable ?: 0L) > 0L
-  val hasWheelFree = (userProfile?.freeDrinkCredits ?: 0L) > 0L
   LaunchedEffect(hasLoyaltyFree) {
-    if (!hasLoyaltyFree) redeemLoyalty = false
+    if (!hasLoyaltyFree) {
+      redeemLoyalty = false
+      loyaltySelectionTouched = false
+    } else if (!loyaltySelectionTouched) {
+      redeemLoyalty = true
+    }
   }
-  LaunchedEffect(hasWheelFree) {
-    if (!hasWheelFree) redeemWheelFree = false
-  }
-  val hasPopularInCart = remember(cartEntries, popularItemIds) {
-    cartEntries.any { PopularDrinkLogic.isPopularItem(it.menuItem, popularItemIds) }
+  LaunchedEffect(hasWheelFree, totalUnitsInCart, redeemLoyalty) {
+    if (!hasWheelFree) {
+      redeemWheelFree = false
+    } else if (totalUnitsInCart < 2 && redeemLoyalty && redeemWheelFree) {
+      redeemWheelFree = false
+    }
   }
 
   val pricing =
@@ -243,7 +253,7 @@ fun CartOrderContent(
       applyReferralDiscount,
       popularItemIds,
     ) {
-      CartViewModel.calculatePricing(
+      OrderPricingCalculator.calculate(
         entries = cartEntries,
         userProfile = userProfile,
         loyaltyCoupon = loyaltyCoupon,
@@ -461,46 +471,36 @@ fun CartOrderContent(
     }
 
     if (hasLoyaltyFree) {
-      Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-          Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(
-              text = "استخدام كوبون المشروب المجاني (الولاء)",
-              style = MaterialTheme.typography.bodyLarge,
-            )
-            Text(
-              text = "مخصص حصراً لقائمتك الأكثر طلباً لديك 🌟",
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.primary,
-            )
-          }
-          Switch(
-            checked = redeemLoyalty,
-            onCheckedChange = {
-              redeemLoyalty = it
-              if (it) redeemWheelFree = false
-            },
-            modifier = Modifier.testTag("redeem_loyalty_switch"),
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+          Text(
+            text = "استخدام كوبون المشروب المجاني (الولاء)",
+            style = MaterialTheme.typography.bodyLarge,
+          )
+          Text(
+            text =
+              if (pricing.usedLoyaltyFreeDrink) {
+                "مُطبَّق الآن (-${CafeFormatters.formatPrice(pricing.loyaltyFreeDiscount, cafeConfig.currencyLabel)}) 🌟"
+              } else {
+                "يخصم سعر مشروب مجاني من طلبك 🌟"
+              },
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary,
           )
         }
-        if (redeemLoyalty && !hasPopularInCart) {
-          Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = MaterialTheme.colorScheme.errorContainer,
-            modifier = Modifier.fillMaxWidth().testTag("loyalty_popular_only_warning"),
-          ) {
-            Text(
-              text = "السلة لا تحتوي حالياً على صنف من قائمتك «الأكثر طلباً». أضف أحد الأصناف الأكثر طلباً لديك للاستفادة من المشروب المجاني.",
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onErrorContainer,
-              modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            )
-          }
-        }
+        Switch(
+          checked = redeemLoyalty,
+          onCheckedChange = {
+            loyaltySelectionTouched = true
+            redeemLoyalty = it
+            if (it && totalUnitsInCart < 2) redeemWheelFree = false
+          },
+          modifier = Modifier.testTag("redeem_loyalty_switch"),
+        )
       }
     }
 
@@ -510,22 +510,45 @@ fun CartOrderContent(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
       ) {
-        Text(
-          text = "استخدام مشروب مجاني من دولاب الحظ",
-          style = MaterialTheme.typography.bodyLarge,
-          modifier = Modifier.weight(1f).padding(end = 12.dp),
-        )
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+          Text(
+            text = "استخدام مشروب مجاني من دولاب الحظ",
+            style = MaterialTheme.typography.bodyLarge,
+          )
+          if (redeemLoyalty && totalUnitsInCart < 2) {
+            Text(
+              text = "أضف مشروباً آخر للاستفادة من المشروبين المجانيين معاً في نفس الطلب",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          } else if (pricing.usedWheelFreeDrink) {
+            Text(
+              text = "مُطبَّق الآن على صنف إضافي (-${CafeFormatters.formatPrice(pricing.wheelFreeDiscount, cafeConfig.currencyLabel)})",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.primary,
+            )
+          }
+        }
         Switch(
           checked = redeemWheelFree,
           onCheckedChange = {
             redeemWheelFree = it
-            if (it) redeemLoyalty = false
+            if (it && totalUnitsInCart < 2) {
+              loyaltySelectionTouched = true
+              redeemLoyalty = false
+            }
           },
+          modifier = Modifier.testTag("redeem_wheel_free_switch"),
         )
       }
     }
 
-    if (effectiveDiscountPercent > 0L && !redeemLoyalty && !redeemWheelFree) {
+    val freeCoveredWholeOrder =
+      pricing.freeDrinkDiscount > 0.0 && pricing.remainingAfterFreeDrinks <= 0.0001
+    val hasRemainingForPercent =
+      pricing.freeDrinkDiscount > 0.0 && pricing.remainingAfterFreeDrinks > 0.0001
+
+    if (effectiveDiscountPercent > 0L) {
       Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -537,12 +560,26 @@ fun CartOrderContent(
             style = MaterialTheme.typography.bodyLarge,
           )
           Text(
-            text = "متبقي للصلاحية: ${CafeFormatters.formatRemainingDurationAr(remainingDiscountMs)}",
+            text =
+              when {
+                freeCoveredWholeOrder ->
+                  "الطلب مغطّى بالكامل بالمشروب المجاني — سيبقى حسمك محفوظاً لطلبك القادم"
+                hasRemainingForPercent ->
+                  "يُطبَّق على المتبقي بعد المشروب المجاني • متبقي: ${CafeFormatters.formatRemainingDurationAr(remainingDiscountMs)}"
+                else ->
+                  "متبقي للصلاحية: ${CafeFormatters.formatRemainingDurationAr(remainingDiscountMs)}"
+              },
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.primary,
+            color =
+              if (freeCoveredWholeOrder) MaterialTheme.colorScheme.onSurfaceVariant
+              else MaterialTheme.colorScheme.primary,
           )
         }
-        Switch(checked = applyWheelDiscount, onCheckedChange = { applyWheelDiscount = it })
+        Switch(
+          checked = applyWheelDiscount,
+          onCheckedChange = { applyWheelDiscount = it },
+          modifier = Modifier.testTag("apply_wheel_discount_switch"),
+        )
       }
     } else if (isDiscountExpired) {
       Text(
@@ -552,7 +589,7 @@ fun CartOrderContent(
       )
     }
 
-    if (effectiveReferralPercent > 0L && !redeemLoyalty && !redeemWheelFree) {
+    if (effectiveReferralPercent > 0L) {
       Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -564,9 +601,19 @@ fun CartOrderContent(
             style = MaterialTheme.typography.bodyLarge,
           )
           Text(
-            text = "مكافأة إحالة دائمة — مستقل عن حسم الدولاب",
+            text =
+              when {
+                freeCoveredWholeOrder ->
+                  "الطلب مغطّى بالكامل بالمشروب المجاني — سيبقى حسم الدعوة محفوظاً لطلبك القادم"
+                hasRemainingForPercent ->
+                  "يُطبَّق على المبلغ المتبقي بعد المشروب المجاني بدون تعارض"
+                else ->
+                  "مكافأة إحالة دائمة — مستقل عن حسم الدولاب"
+              },
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.primary,
+            color =
+              if (freeCoveredWholeOrder) MaterialTheme.colorScheme.onSurfaceVariant
+              else MaterialTheme.colorScheme.primary,
           )
         }
         Switch(

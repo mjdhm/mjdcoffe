@@ -846,51 +846,8 @@ class CafeRepository(
           )
         }
       val summary = orderItems.joinToString("، ") { "${it.quantity}× ${it.name}" }.take(300)
-      val subtotal = cartEntries.sumOf { it.lineTotal() }
-
-      val usingLoyaltyFree = redeemLoyaltyDrink && (effectiveCoupon?.freeDrinksAvailable ?: 0L) > 0L
-      val usingWheelFree = !usingLoyaltyFree && redeemWheelFreeDrink && effectiveUser.freeDrinkCredits > 0L
-      val usingFreeDrink = usingLoyaltyFree || usingWheelFree
-
-      val freeDrinkDiscount =
-        when {
-          usingLoyaltyFree -> {
-            // Loyalty 10-orders free drink is strictly restricted to most popular / top products
-            val popularEntries = cartEntries.filter { PopularDrinkLogic.isPopularItem(it.menuItem, popularItemIds) }
-            popularEntries.maxOfOrNull { it.unitPrice() } ?: 0.0
-          }
-          usingWheelFree -> {
-            cartEntries.maxOfOrNull { it.unitPrice() } ?: 0.0
-          }
-          else -> 0.0
-        }
-
-      val validWheelDiscountPercent = CafeFormatters.effectiveDiscountPercent(effectiveUser)
-      val validReferralDiscountPercent = CafeFormatters.effectiveReferralDiscountPercent(effectiveUser)
-      val appliedWheelPercent =
-        if (!usingFreeDrink && applyWheelDiscount && validWheelDiscountPercent > 0L) validWheelDiscountPercent
-        else 0L
-      val appliedReferralPercent =
-        if (!usingFreeDrink && applyReferralDiscount && validReferralDiscountPercent > 0L) validReferralDiscountPercent
-        else 0L
-      val combinedDiscountPercent = (appliedWheelPercent + appliedReferralPercent).coerceIn(0L, 100L)
-      val percentDiscount =
-        if (combinedDiscountPercent > 0L) {
-          subtotal * (combinedDiscountPercent.toDouble() / 100.0)
-        } else {
-          0.0
-        }
-
-      val totalDiscount = (freeDrinkDiscount + percentDiscount).coerceAtMost(subtotal)
-      val totalAmount = max(0.0, subtotal - totalDiscount)
-      // Pay later / On Tab is the built-in default for all customer orders
-      val paymentStatus = PaymentStatus.ON_TAB.name
-
-      val orderRef = db.collection("Orders").document()
-      val orderId = orderRef.id
-      path = orderRef.path
       val resolvedWheelGrantedAt =
-        if (appliedWheelPercent > 0L) {
+        if (CafeFormatters.effectiveDiscountPercent(effectiveUser) > 0L) {
           freshUserSnap.getTimestamp("discountGrantedAt")
             ?: freshUserSnap.getTimestamp("lastSpinAt")
             ?: effectiveUser.discountGrantedAt
@@ -898,8 +855,30 @@ class CafeRepository(
         } else {
           null
         }
-      val usedWheelFreeApplied = usingWheelFree && freeDrinkDiscount > 0.0
-      val usedLoyaltyFreeApplied = usingLoyaltyFree && freeDrinkDiscount > 0.0
+      val pricing =
+        OrderPricingCalculator.calculate(
+          entries = cartEntries,
+          userProfile = effectiveUser,
+          loyaltyCoupon = effectiveCoupon,
+          redeemLoyaltyDrink = redeemLoyaltyDrink,
+          redeemWheelFreeDrink = redeemWheelFreeDrink,
+          applyWheelDiscount = applyWheelDiscount,
+          popularItemIds = popularItemIds,
+          applyReferralDiscount = applyReferralDiscount,
+        )
+      val subtotal = pricing.subtotal
+      val appliedWheelPercent = pricing.appliedWheelDiscountPercent
+      val appliedReferralPercent = pricing.appliedReferralDiscountPercent
+      val totalDiscount = pricing.discountAmount
+      val totalAmount = pricing.totalAmount
+      // Pay later / On Tab is the built-in default for all customer orders
+      val paymentStatus = PaymentStatus.ON_TAB.name
+
+      val orderRef = db.collection("Orders").document()
+      val orderId = orderRef.id
+      path = orderRef.path
+      val usedWheelFreeApplied = pricing.usedWheelFreeDrink
+      val usedLoyaltyFreeApplied = pricing.usedLoyaltyFreeDrink
 
       val orderPayload =
         mutableMapOf<String, Any>(
@@ -926,7 +905,7 @@ class CafeRepository(
           "createdAt" to FieldValue.serverTimestamp(),
           "updatedAt" to FieldValue.serverTimestamp(),
         )
-      if (resolvedWheelGrantedAt != null) {
+      if (appliedWheelPercent > 0L && resolvedWheelGrantedAt != null) {
         orderPayload["appliedWheelDiscountGrantedAt"] = resolvedWheelGrantedAt
       }
       orderRef.set(orderPayload).await()
@@ -934,12 +913,12 @@ class CafeRepository(
       path = userRef.path
       val updatedRecent = (listOf(orderId) + effectiveUser.recentOrderIds).distinct().take(20)
       val updatedWheelFree =
-        if (usingWheelFree && freeDrinkDiscount > 0.0) {
+        if (usedWheelFreeApplied) {
           (effectiveUser.freeDrinkCredits - 1L).coerceAtLeast(0L)
         } else {
           effectiveUser.freeDrinkCredits
         }
-      // Active spin discount is applied on the next order or cleared once expired after 24h;
+      // Active spin discount is consumed only if applied to a remaining payable balance (or cleared once expired after 24h);
       // referral discount is tracked independently and cleared only when applied.
       val updatedWheelDiscount =
         when {
@@ -962,7 +941,7 @@ class CafeRepository(
         )
       ).await()
 
-      if (usingLoyaltyFree && freeDrinkDiscount > 0.0 && effectiveCoupon != null) {
+      if (usedLoyaltyFreeApplied && effectiveCoupon != null) {
         path = couponRef.path
         couponRef.update(
           mapOf(
@@ -1721,12 +1700,16 @@ class CafeRepository(
           couponChanged = true
         }
         if (!wasCompleted && nowCompleted && existingCoupon.lastStampedOrderId != latestOrder.id) {
-          val target = existingCoupon.targetStamps.coerceAtLeast(1L)
-          val nextRaw = nextStamps + 1L
-          val unlocked = nextRaw >= target
-          nextStamps = if (unlocked) 0L else nextRaw
-          if (unlocked) {
-            nextFree = (nextFree + 1L).coerceAtMost(100L)
+          val target = existingCoupon.targetStamps.coerceIn(1L, 20L)
+          val stamped =
+            LoyaltyStampPolicy.applyCompletedOrderStamp(
+              currentStampsCount = nextStamps,
+              targetStamps = target,
+              currentFreeDrinksAvailable = nextFree,
+            )
+          nextStamps = stamped.stampsCount
+          nextFree = stamped.freeDrinksAvailable
+          if (stamped.earnedFreeDrinks > 0L) {
             unlockedFreeDrinkTarget = target
           }
           nextLastStampedOrderId = latestOrder.id
@@ -1744,6 +1727,28 @@ class CafeRepository(
             )
           )
         }
+      } else if (!wasCompleted && nowCompleted && latestOrder.userId.isNotBlank()) {
+        val defaultTarget = 10L
+        val stamped =
+          LoyaltyStampPolicy.applyCompletedOrderStamp(
+            currentStampsCount = 0L,
+            targetStamps = defaultTarget,
+            currentFreeDrinksAvailable = 0L,
+          )
+        batch.set(
+          couponRef,
+          mapOf(
+            "userId" to latestOrder.userId,
+            "stampsCount" to stamped.stampsCount,
+            "targetStamps" to defaultTarget,
+            "freeDrinksAvailable" to stamped.freeDrinksAvailable,
+            "totalRedeemed" to 0L,
+            "couponVisible" to true,
+            "lastStampedOrderId" to latestOrder.id,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+        )
       }
 
       path = orderRef.path
@@ -2472,12 +2477,30 @@ class CafeRepository(
     val path = "LoyaltyCoupons/$userId"
     return try {
       requireUserId()
-      db.collection("LoyaltyCoupons").document(userId).update(
-        mapOf(
-          "couponVisible" to visible,
-          "updatedAt" to FieldValue.serverTimestamp(),
-        )
-      ).await()
+      val couponRef = db.collection("LoyaltyCoupons").document(userId)
+      val snap = runCatching { getServerFirst(couponRef) }.getOrNull()
+      if (snap != null && snap.exists()) {
+        couponRef.update(
+          mapOf(
+            "couponVisible" to visible,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+        ).await()
+      } else {
+        couponRef.set(
+          mapOf(
+            "userId" to userId,
+            "stampsCount" to 0L,
+            "targetStamps" to 10L,
+            "freeDrinksAvailable" to 0L,
+            "totalRedeemed" to 0L,
+            "couponVisible" to visible,
+            "lastStampedOrderId" to "",
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+        ).await()
+      }
       Result.success(Unit)
     } catch (e: CancellationException) {
       throw e
